@@ -74,6 +74,16 @@ button {
   cursor: pointer;
 }
 
+#cover-letter-dialog {
+  width: min(340px, 85vw);
+}
+
+#cover-letter-preview {
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+
 li button {
   text-align: left;
   width: 100%;

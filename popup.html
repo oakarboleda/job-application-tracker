@@ -19,12 +19,22 @@
   </div>
   <label>Job URL<input type="url" name="url" required></label>
   <label>Resume version used<input name="resumeVersion" placeholder="e.g. Senior React v3"></label>
+  <p><button id="cover-letter" type="button">Generate cover letter</button></p>
   <div class="actions"><button class="primary" type="submit">Save job</button><button id="clear" type="button">New job</button></div>
 </form>
 <section aria-labelledby="saved-heading">
   <header><h2 id="saved-heading">Saved jobs</h2><button id="export" type="button">Export CSV</button></header>
   <ul id="jobs"></ul>
 </section>
+<dialog id="cover-letter-dialog" aria-labelledby="cover-letter-heading">
+  <h2 id="cover-letter-heading">Cover letter</h2>
+  <label>Preview<textarea id="cover-letter-preview" rows="12" readonly></textarea></label>
+  <p id="cover-letter-status" role="status"></p>
+  <form method="dialog" class="actions">
+    <button id="copy-cover-letter" class="primary" type="button">Copy cover letter</button>
+    <button type="submit">Close</button>
+  </form>
+</dialog>
 <script type="module" src="dist/popup.js"></script>
 </body>
 </html>

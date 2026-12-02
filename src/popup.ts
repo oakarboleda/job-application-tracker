@@ -184,6 +184,41 @@ async function init(): Promise<void> {
         : "No matching empty fields on this page.",
     );
   });
+  const coverLetterDialog = requireElement<HTMLDialogElement>("#cover-letter-dialog");
+  const coverLetterPreview = requireElement<HTMLTextAreaElement>("#cover-letter-preview");
+  const coverLetterStatus = requireElement<HTMLParagraphElement>("#cover-letter-status");
+
+  bind("#cover-letter", "click", async () => {
+    const { company, role } = readJobForm();
+    if (!company || !role) throw new Error("Enter or capture a company and role first.");
+    const applicant = await getApplicant();
+    const name = [applicant?.firstName, applicant?.lastName].filter(Boolean).join(" ");
+    const signature = [name || "[Your Name]", applicant?.email, applicant?.website, applicant?.linkedin]
+      .filter(Boolean)
+      .join("\n");
+    coverLetterPreview.value = `Dear Hiring Team,
+
+I’m applying for the ${role} role at ${company}. I’m a senior full-stack software engineer with over 10 years of experience building web and mobile products across media, healthcare, and e-commerce. I enjoy working through a feature end to end, from figuring out what users need to building, testing, and shipping it.
+
+At Straight Arrow News, I built membership and paywall features for web and mobile and helped launch a custom WordPress theme. At UnitedHealth Group and Optum, I modernized React and React Native components, set up a shared mobile codebase for a new production app, and mentored junior engineers on automated testing. Those roles taught me how to move work forward in a large codebase while keeping design, product, and engineering aligned.
+
+I’d welcome the chance to talk about what your team is building and where my experience could help. Thank you for considering my application.
+
+Best,
+${signature}`;
+    coverLetterStatus.textContent = "";
+    coverLetterDialog.showModal();
+  });
+  bind("#copy-cover-letter", "click", async () => {
+    try {
+      await navigator.clipboard.writeText(coverLetterPreview.value);
+      coverLetterStatus.textContent = "Cover letter copied.";
+    } catch {
+      coverLetterPreview.focus();
+      coverLetterPreview.select();
+      coverLetterStatus.textContent = "Copy the selected text.";
+    }
+  });
   bind("#job", "submit", async () => {
     const submit = requireElement<HTMLButtonElement>('#job [type="submit"]');
     submit.disabled = true;
