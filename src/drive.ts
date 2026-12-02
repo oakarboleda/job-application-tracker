@@ -1,26 +1,60 @@
+import { GOOGLE_OAUTH_CLIENT_ID } from "./config.js";
+
 const driveOrigin = "https://www.googleapis.com";
 const folderMimeType = "application/vnd.google-apps.folder";
+const driveScope = "https://www.googleapis.com/auth/drive";
+const tokenCacheKey = "googleDriveToken";
+const tokenRefreshMarginMs = 60_000;
 
-export async function saveCoverLetter(name: string, text: string): Promise<string> {
-  if (!chrome.runtime.getManifest().oauth2?.client_id) {
-    throw new Error("Google Drive isn’t configured. See the Google Drive setup in the tracker README.");
-  }
+interface CachedToken {
+  accessToken: string;
+  expiresAt: number;
+}
 
-  let token: string | undefined;
+// Signs in with Google through chrome.identity.launchWebAuthFlow (implicit grant).
+// The token is cached in session storage until shortly before it expires.
+async function getAccessToken(): Promise<string> {
+  const cached = (await chrome.storage.session.get(tokenCacheKey))[tokenCacheKey] as CachedToken | undefined;
+  if (cached && cached.expiresAt - tokenRefreshMarginMs > Date.now()) return cached.accessToken;
+
+  const state = crypto.randomUUID();
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.search = new URLSearchParams({
+    client_id: GOOGLE_OAUTH_CLIENT_ID,
+    redirect_uri: chrome.identity.getRedirectURL(),
+    response_type: "token",
+    scope: driveScope,
+    state,
+  }).toString();
+
+  let responseUrl: string | undefined;
   try {
-    ({ token } = await chrome.identity.getAuthToken({ interactive: true }));
+    responseUrl = await chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true });
   } catch {
     throw new Error("Could not authorize Google Drive. Check your Google sign-in and the tracker’s OAuth setup, then try again.");
   }
-  if (!token) throw new Error("Google Drive access wasn’t granted.");
+  if (!responseUrl) throw new Error("Google Drive access wasn’t granted.");
 
-  const accessToken = token;
+  const params = new URLSearchParams(new URL(responseUrl).hash.slice(1));
+  const accessToken = params.get("access_token");
+  if (params.get("error") || !accessToken || params.get("state") !== state) {
+    throw new Error("Google Drive access wasn’t granted.");
+  }
+  const expiresIn = Number(params.get("expires_in") ?? "3600");
+  const entry: CachedToken = { accessToken, expiresAt: Date.now() + expiresIn * 1000 };
+  await chrome.storage.session.set({ [tokenCacheKey]: entry });
+  return accessToken;
+}
+
+export async function saveCoverLetter(name: string, text: string): Promise<string> {
+  const accessToken = await getAccessToken();
+
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Bearer ${accessToken}`);
     const response = await fetch(`${driveOrigin}${path}`, { ...init, headers });
     if (response.status === 401) {
-      await chrome.identity.removeCachedAuthToken({ token: accessToken });
+      await chrome.storage.session.remove(tokenCacheKey);
       throw new Error("Google Drive authorization expired. Try again.");
     }
     if (!response.ok) throw new Error(`Google Drive could not complete the save (HTTP ${response.status}).`);
