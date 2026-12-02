@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Applicant profile</title><link rel="stylesheet" href="style.css"></head>
+<body class="profile">
+<h1>Applicant profile</h1>
+<p>Save the contact details you want Chrome to fill on application pages.</p>
+<form id="profile">
+  <div class="grid">
+    <label>First name<input name="firstName"></label>
+    <label>Last name<input name="lastName"></label>
+    <label>Email<input name="email" type="email"></label>
+    <label>Phone<input name="phone" type="tel"></label>
+    <label>City<input name="city"></label>
+    <label>State or province<input name="state"></label>
+    <label>Postal code<input name="postalCode"></label>
+    <label>Country<input name="country"></label>
+  </div>
+  <label>LinkedIn<input name="linkedin" type="url"></label>
+  <label>GitHub<input name="github" type="url"></label>
+  <label>Portfolio or website<input name="website" type="url"></label>
+  <button class="primary" type="submit">Save profile</button>
+  <p id="message" role="status"></p>
+</form>
+<script type="module" src="dist/profile.js"></script>
+</body>
+</html>

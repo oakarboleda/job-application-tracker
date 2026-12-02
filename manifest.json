@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Job Application Tracker",
+  "version": "0.1.0",
+  "description": "Fill application contact fields and track jobs from your browser.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": { "default_popup": "popup.html" },
+  "options_page": "profile.html"
+}
