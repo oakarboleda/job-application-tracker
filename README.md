@@ -17,3 +17,22 @@ A standalone Chrome extension. Your applicant profile and saved jobs live in Chr
 - **Export CSV** downloads the eight tracker fields for use in a spreadsheet. This release has no server or account sync.
 
 Some postings omit company, industry, or location metadata. Some applications use embedded forms or custom fields that require manual entry. If an application is embedded, try opening the application form in its own tab.
+
+## Save cover letters to Google Drive
+
+After generating a letter, click **Save to Google Drive**, then confirm with **Save cover letter**. Chrome asks for Google authorization when needed. The tracker saves a UTF-8 text file named `Cover Letter - Company - Role.txt` in **My Drive / Resumes / 2027 / Cover Letters** and provides a link to the uploaded file. Create **Resumes / 2027** in My Drive first. The tracker creates **Cover Letters** when needed.
+
+### Google Drive setup
+
+1. In Google Cloud, enable the Google Drive API and configure the OAuth consent screen. Add your Google account as a test user if the app is in testing.
+2. Create a Chrome Extension OAuth client for the extension ID shown in `chrome://extensions`. If you distribute the extension or load it from a different path, see [Chrome’s guide to keeping a consistent extension ID](https://developer.chrome.com/docs/extensions/how-to/integrate/oauth#keep-consistent-id).
+3. Add this top-level object to your local `manifest.json`, substituting your OAuth client ID. Use the Drive scope on the consent screen as well. The tracker uses it to locate and save into existing folders in My Drive.
+
+   ```json
+   "oauth2": {
+     "client_id": "YOUR_CLIENT_ID.apps.googleusercontent.com",
+     "scopes": ["https://www.googleapis.com/auth/drive"]
+   }
+   ```
+
+4. Run `npm run build` and reload the extension at `chrome://extensions`.

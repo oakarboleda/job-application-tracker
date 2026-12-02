@@ -188,6 +188,9 @@ async function init(): Promise<void> {
   const coverLetterPreview = requireElement<HTMLTextAreaElement>("#cover-letter-preview");
   const coverLetterStatus = requireElement<HTMLParagraphElement>("#cover-letter-status");
 
+  const saveCoverLetterButton = requireElement<HTMLButtonElement>("#save-cover-letter");
+  let coverLetterName = "";
+
   bind("#cover-letter", "click", async () => {
     const { company, role } = readJobForm();
     if (!company || !role) throw new Error("Enter or capture a company and role first.");
@@ -206,6 +209,7 @@ I’d welcome the chance to talk about what your team is building and where my e
 
 Best,
 ${signature}`;
+    coverLetterName = `Cover Letter - ${company} - ${role}.txt`;
     coverLetterStatus.textContent = "";
     coverLetterDialog.showModal();
   });
@@ -217,6 +221,22 @@ ${signature}`;
       coverLetterPreview.focus();
       coverLetterPreview.select();
       coverLetterStatus.textContent = "Copy the selected text.";
+    }
+  });
+  bind("#save-cover-letter", "click", async () => {
+    saveCoverLetterButton.disabled = true;
+    const id = crypto.randomUUID();
+    const key = `cover-letter:${id}`;
+    try {
+      await chrome.storage.session.set({
+        [key]: { name: coverLetterName, text: coverLetterPreview.value },
+      });
+      await chrome.tabs.create({ url: chrome.runtime.getURL(`save-letter.html#${id}`) });
+    } catch {
+      coverLetterStatus.textContent = "Could not open the Google Drive save page. Try again.";
+      await chrome.storage.session.remove(key);
+    } finally {
+      saveCoverLetterButton.disabled = false;
     }
   });
   bind("#job", "submit", async () => {

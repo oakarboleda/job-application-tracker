@@ -78,6 +78,10 @@ button {
   width: min(340px, 85vw);
 }
 
+#cover-letter-dialog .actions {
+  flex-wrap: wrap;
+}
+
 #cover-letter-preview {
   font: inherit;
   font-weight: 400;
