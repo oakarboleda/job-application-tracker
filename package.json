@@ -11,7 +11,8 @@
     "lint": "npm run lint:js && npm run lint:css",
     "lint:js": "npm run generate:config && eslint .",
     "lint:css": "stylelint \"**/*.css\"",
-    "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix"
+    "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix",
+    "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
