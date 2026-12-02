@@ -1,0 +1,35 @@
+#!/bin/sh
+# Bumps the patch version before pushing the checked-out branch, commits the bump,
+# and pushes it. The original push is then stopped, because the bump commit was
+# already pushed. Run `git push` again only if that push did not finish.
+
+remote="$1"
+zero=0000000000000000000000000000000000000000
+
+target_ref=""
+target_sha=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_ref" in
+    refs/heads/*)
+      if [ "$local_sha" != "$zero" ] && [ -z "$target_ref" ]; then
+        target_ref="$remote_ref"
+        target_sha="$local_sha"
+      fi
+      ;;
+  esac
+done
+
+# Nothing to bump: no branch push, or a branch that is not the checked-out one.
+[ -n "$target_ref" ] || exit 0
+[ "$(git rev-parse HEAD)" = "$target_sha" ] || exit 0
+
+new_version=$(node scripts/bump-version.mjs patch) || exit 1
+
+git add manifest.json package.json
+git commit -q -m "Bump version to $new_version" -- manifest.json package.json || exit 1
+
+# --no-verify keeps this hook from running again on the nested push.
+git push --no-verify "$remote" "HEAD:$target_ref" || exit 1
+
+echo "Bumped version to $new_version and pushed. The original push was stopped because the bump commit was already pushed." >&2
+exit 1
