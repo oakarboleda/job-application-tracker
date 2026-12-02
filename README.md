@@ -25,14 +25,12 @@ After generating a letter, click **Save to Google Drive**, then confirm with **S
 ### Google Drive setup
 
 1. In Google Cloud, enable the Google Drive API and configure the OAuth consent screen. Add your Google account as a test user if the app is in testing.
-2. Create a Chrome Extension OAuth client for the extension ID shown in `chrome://extensions`. If you distribute the extension or load it from a different path, see [Chrome’s guide to keeping a consistent extension ID](https://developer.chrome.com/docs/extensions/how-to/integrate/oauth#keep-consistent-id).
-3. Add this top-level object to your local `manifest.json`, substituting your OAuth client ID. Use the Drive scope on the consent screen as well. The tracker uses it to locate and save into existing folders in My Drive.
+2. Find your extension ID on `chrome://extensions`. Create a **Web application** OAuth client in Google Cloud and add this authorized redirect URI, replacing `EXTENSION_ID` with your extension ID: `https://EXTENSION_ID.chromiumapp.org/`. The tracker uses this URI to receive the sign-in result.
+3. Create a file named `.env` in the project root containing your client ID:
 
-   ```json
-   "oauth2": {
-     "client_id": "YOUR_CLIENT_ID.apps.googleusercontent.com",
-     "scopes": ["https://www.googleapis.com/auth/drive"]
-   }
+   ```
+   GOOGLE_OAUTH_CLIENT_ID=YOUR_CLIENT_ID.apps.googleusercontent.com
    ```
 
+   `.env` is gitignored. `npm run build` reads it and writes the gitignored `src/config.ts`. Use the Drive scope on the consent screen as well. The tracker uses it to locate and save into existing folders in My Drive.
 4. Run `npm run build` and reload the extension at `chrome://extensions`.
