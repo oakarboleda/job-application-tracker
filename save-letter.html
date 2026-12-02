@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Save cover letter</title><link rel="stylesheet" href="style.css"></head>
+<body class="profile">
+<main>
+  <h1>Save cover letter to Google Drive</h1>
+  <p id="file-name"></p>
+  <p>Save to My Drive / Resumes / 2027 / Cover Letters. The extension will create the Cover Letters folder if it’s missing.</p>
+  <div class="actions">
+    <button id="save" class="primary" type="button" disabled>Save cover letter</button>
+    <button id="close" type="button">Close</button>
+    <a id="drive-link" target="_blank" rel="noopener" hidden>Open in Google Drive</a>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="dist/save-letter.js"></script>
+</body>
+</html>
