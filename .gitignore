@@ -7,3 +7,6 @@ _debug
 _metadata
 dist
 **/*.swp 
+# Local secrets and generated files (never commit)
+.env
+src/config.ts

@@ -5,10 +5,11 @@
   "type": "module",
   "description": "Fill application contact fields and track jobs from your browser.",
   "scripts": {
-    "build": "tsc",
-    "typecheck": "tsc --noEmit",
+    "generate:config": "node scripts/generate-config.mjs",
+    "build": "npm run generate:config && tsc",
+    "typecheck": "npm run generate:config && tsc --noEmit",
     "lint": "npm run lint:js && npm run lint:css",
-    "lint:js": "eslint .",
+    "lint:js": "npm run generate:config && eslint .",
     "lint:css": "stylelint \"**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix"
   },
