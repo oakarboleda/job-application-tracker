@@ -195,13 +195,28 @@ test("required qualifications outrank preferred when ranking SAN bullets", () =>
   const result = buildMatch(sampleLibrary(), {
     requiredText: "Must have React experience",
     preferredText: "WordPress is a plus",
+    jobDescription: "We build membership products with React and WordPress themes.",
     advertisedTitle: "Senior Software Engineer",
   });
   const san = result.employers.find((row) => row.placeholder === "{{EXP_SAN}}");
   assert.ok(san);
   assert.equal(san.selectedBullets.length, 3);
   assert.equal(san.selectedBullets[0]?.bulletId, "b1");
+  assert.ok(san.candidates[0]!.score > san.candidates[2]!.score);
+  assert.ok(result.jdKeywords.some((keyword) => /react/i.test(keyword)));
   assert.ok(result.canGenerate === false); // other employer slots lack 3 bullets
+});
+
+test("description keywords select matching skills and summary focus", () => {
+  const result = buildMatch(sampleLibrary(), {
+    requiredText: "TypeScript and React required",
+    preferredText: "",
+    jobDescription: "Full stack engineer building TypeScript services.",
+    advertisedTitle: "Senior Software Engineer",
+  });
+  assert.ok(result.selectedSkillIds.includes("s1"));
+  assert.ok(!result.selectedSkillIds.includes("s2"));
+  assert.equal(result.selectedSummary?.summaryId, "sum1");
 });
 
 test("employer isolation keeps UHG bullets off SAN slots", () => {

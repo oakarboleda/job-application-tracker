@@ -203,7 +203,13 @@ function renderMatch(): void {
       for (const candidate of employer.candidates) {
         const option = document.createElement("option");
         option.value = candidate.bullet.bulletId;
-        option.textContent = candidate.bullet.existingBullet.slice(0, 140);
+        const hits = [
+          ...candidate.matchedRequired,
+          ...candidate.matchedPreferred,
+          ...candidate.matchedDescription,
+        ].slice(0, 4);
+        const reason = hits.length ? ` [score ${candidate.score}: ${hits.join(", ")}]` : ` [score ${candidate.score}]`;
+        option.textContent = `${reason} ${candidate.bullet.existingBullet}`.slice(0, 180);
         select.append(option);
       }
       const preselected = employer.selectedBullets[index];
@@ -368,12 +374,16 @@ async function init(): Promise<void> {
         match = buildMatch(library, {
           requiredText: requiredInput.value,
           preferredText: preferredInput.value,
+          jobDescription: payload!.jobDescription,
           advertisedTitle: payload!.role,
         });
         renderMatch();
+        const keywordNote = match.jdKeywords.length
+          ? ` Ranked from keywords: ${match.jdKeywords.slice(0, 8).join(", ")}.`
+          : " Little keyword overlap found — review selections carefully.";
         status.textContent = match.canGenerate
-          ? "Review selections, then save. Approvals were re-read from the library."
-          : "Matching found gaps. Resolve blockers before saving.";
+          ? `Review keyword-ranked selections, then save.${keywordNote}`
+          : `Matching found gaps.${keywordNote}`;
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "Could not load the content library.";
       }
