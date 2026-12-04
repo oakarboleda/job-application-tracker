@@ -28,14 +28,17 @@ async function init(): Promise<void> {
   saveButton.addEventListener("click", () => {
     saveButton.disabled = true;
     status.textContent = "Connecting to Google Drive…";
-    void saveCoverLetter(letter.name, letter.text).then((link) => {
-      status.textContent = "Cover letter saved to Google Drive.";
-      driveLink.href = link;
-      driveLink.hidden = false;
-    }).catch((error: unknown) => {
-      status.textContent = error instanceof Error ? error.message : "Could not save to Google Drive.";
-      saveButton.disabled = false;
-    });
+    void (async () => {
+      try {
+        const link = await saveCoverLetter(letter.name, letter.text);
+        status.textContent = "Cover letter saved to Google Drive.";
+        driveLink.href = link;
+        driveLink.hidden = false;
+      } catch (error: unknown) {
+        status.textContent = error instanceof Error ? error.message : "Could not save to Google Drive.";
+        saveButton.disabled = false;
+      }
+    })();
   });
 }
 

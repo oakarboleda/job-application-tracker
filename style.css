@@ -14,8 +14,9 @@ body {
   width: 390px;
 }
 
-.profile {
-  max-width: 540px;
+.profile,
+.resume {
+  max-width: 720px;
   margin: 24px auto;
 }
 
@@ -55,13 +56,57 @@ label {
 
 input,
 select,
-button {
+button,
+textarea {
   font: inherit;
   color: inherit;
   background: white;
   border: 1px solid #aebfc2;
   border-radius: 7px;
   padding: 7px 9px;
+}
+
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-weight: 400;
+  resize: vertical;
+}
+
+fieldset {
+  border: 1px solid #ccd7d8;
+  border-radius: 7px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+}
+
+legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+fieldset > label {
+  font-weight: 400;
+}
+
+.skill-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.skill-list label {
+  font-weight: 400;
+}
+
+.warnings {
+  color: #8a2b12;
+}
+
+.settings {
+  margin-top: 28px;
+  padding-top: 8px;
 }
 
 input,
@@ -121,6 +166,13 @@ ul {
   margin: 0;
   max-height: 150px;
   overflow: auto;
+}
+
+.warnings ul {
+  max-height: none;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
 }
 
 li {

@@ -1,95 +1,41 @@
-import { GOOGLE_OAUTH_CLIENT_ID } from "./config.js";
+import { DRIVE_SCOPE, RESUME_SCOPES, clearAccessToken, getAccessToken, googleFetch } from "./google-auth.js";
 
 const driveOrigin = "https://www.googleapis.com";
 const folderMimeType = "application/vnd.google-apps.folder";
-const driveScope = "https://www.googleapis.com/auth/drive";
-const tokenCacheKey = "googleDriveToken";
-const tokenRefreshMarginMs = 60_000;
+const docsMimeType = "application/vnd.google-apps.document";
 
-interface CachedToken {
-  accessToken: string;
-  expiresAt: number;
+async function driveRequest<T>(path: string, init?: RequestInit, scopes: readonly string[] = [DRIVE_SCOPE]): Promise<T> {
+  return googleFetch<T>(scopes, `${driveOrigin}${path}`, init);
 }
 
-// Signs in with Google through chrome.identity.launchWebAuthFlow (implicit grant).
-// The token is cached in session storage until shortly before it expires.
-async function getAccessToken(): Promise<string> {
-  const cached = (await chrome.storage.session.get(tokenCacheKey))[tokenCacheKey] as CachedToken | undefined;
-  if (cached && cached.expiresAt - tokenRefreshMarginMs > Date.now()) return cached.accessToken;
-
-  const state = crypto.randomUUID();
-  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  authUrl.search = new URLSearchParams({
-    client_id: GOOGLE_OAUTH_CLIENT_ID,
-    redirect_uri: chrome.identity.getRedirectURL(),
-    response_type: "token",
-    scope: driveScope,
-    state,
-  }).toString();
-
-  let responseUrl: string | undefined;
-  try {
-    responseUrl = await chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true });
-  } catch {
-    throw new Error("Could not authorize Google Drive. Check your Google sign-in and the tracker’s OAuth setup, then try again.");
-  }
-  if (!responseUrl) throw new Error("Google Drive access wasn’t granted.");
-
-  const params = new URLSearchParams(new URL(responseUrl).hash.slice(1));
-  const accessToken = params.get("access_token");
-  if (params.get("error") || !accessToken || params.get("state") !== state) {
-    throw new Error("Google Drive access wasn’t granted.");
-  }
-  const expiresIn = Number(params.get("expires_in") ?? "3600");
-  const entry: CachedToken = { accessToken, expiresAt: Date.now() + expiresIn * 1000 };
-  await chrome.storage.session.set({ [tokenCacheKey]: entry });
-  return accessToken;
+async function findFolder(name: string, parent: string): Promise<string | undefined> {
+  const query = new URLSearchParams({
+    q: `trashed = false and mimeType = '${folderMimeType}' and name = '${name}' and '${parent}' in parents`,
+    fields: "nextPageToken,files(id)",
+  });
+  let match: string | undefined;
+  let pageToken: string | undefined;
+  do {
+    if (pageToken) query.set("pageToken", pageToken);
+    const page = await driveRequest<{ files: { id: string }[]; nextPageToken?: string }>(`/drive/v3/files?${query}`);
+    for (const folder of page.files) {
+      if (match) throw new Error(`Google Drive has multiple folders named “${name}” at this location.`);
+      match = folder.id;
+    }
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return match;
 }
 
 export async function saveCoverLetter(name: string, text: string): Promise<string> {
-  const accessToken = await getAccessToken();
-
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const headers = new Headers(init?.headers);
-    headers.set("Authorization", `Bearer ${accessToken}`);
-    const response = await fetch(`${driveOrigin}${path}`, { ...init, headers });
-    if (response.status === 401) {
-      await chrome.storage.session.remove(tokenCacheKey);
-      throw new Error("Google Drive authorization expired. Try again.");
-    }
-    if (!response.ok) throw new Error(`Google Drive could not complete the save (HTTP ${response.status}).`);
-    return await response.json() as T;
-  }
-
-  async function findFolder(name: string, parent: string): Promise<string | undefined> {
-    const query = new URLSearchParams({
-      q: `trashed = false and mimeType = '${folderMimeType}' and name = '${name}' and '${parent}' in parents`,
-      fields: "nextPageToken,files(id)",
-    });
-    let match: string | undefined;
-    let pageToken: string | undefined;
-    do {
-      if (pageToken) query.set("pageToken", pageToken);
-      const page = await request<{ files: { id: string }[]; nextPageToken?: string }>(
-        `/drive/v3/files?${query}`,
-      );
-      for (const folder of page.files) {
-        if (match) throw new Error(`Google Drive has multiple folders named “${name}” at this location.`);
-        match = folder.id;
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    return match;
-  }
-
   return navigator.locks.request("cover-letter-drive-save", async () => {
     const resumes = await findFolder("Resumes", "root");
-    const year = resumes && await findFolder("2027", resumes);
+    const year = resumes && (await findFolder("2027", resumes));
     if (!year) throw new Error("Create or locate My Drive / Resumes / 2027, then try again.");
 
     let folder = await findFolder("Cover Letters", year);
     if (!folder) {
-      const created = await request<{ id: string }>("/drive/v3/files?fields=id", {
+      const created = await driveRequest<{ id: string }>("/drive/v3/files?fields=id", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: "Cover Letters", mimeType: folderMimeType, parents: [year] }),
@@ -99,7 +45,7 @@ export async function saveCoverLetter(name: string, text: string): Promise<strin
 
     const boundary = crypto.randomUUID();
     const metadata = JSON.stringify({ name, mimeType: "text/plain", parents: [folder] });
-    const file = await request<{ id: string }>("/upload/drive/v3/files?uploadType=multipart&fields=id", {
+    const file = await driveRequest<{ id: string }>("/upload/drive/v3/files?uploadType=multipart&fields=id", {
       method: "POST",
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
       body: [
@@ -111,4 +57,73 @@ export async function saveCoverLetter(name: string, text: string): Promise<strin
     });
     return `https://drive.google.com/open?id=${encodeURIComponent(file.id)}`;
   });
+}
+
+export function driveFileUrl(fileId: string): string {
+  return `https://drive.google.com/open?id=${encodeURIComponent(fileId)}`;
+}
+
+export async function getDriveFileMeta(fileId: string): Promise<{ id: string; name: string; parents?: string[] }> {
+  const query = new URLSearchParams({ fields: "id,name,parents" });
+  return driveRequest(`/drive/v3/files/${encodeURIComponent(fileId)}?${query}`, undefined, RESUME_SCOPES);
+}
+
+/** Copies a Google Doc into a destination folder with a new name. Never alters the source. */
+export async function copyDocToFolder(
+  sourceDocId: string,
+  destinationFolderId: string,
+  name: string,
+): Promise<{ id: string; url: string }> {
+  const copied = await driveRequest<{ id: string }>(
+    `/drive/v3/files/${encodeURIComponent(sourceDocId)}/copy?fields=id`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, parents: [destinationFolderId], mimeType: docsMimeType }),
+    },
+    RESUME_SCOPES,
+  );
+  return { id: copied.id, url: driveFileUrl(copied.id) };
+}
+
+export async function renameDriveFile(fileId: string, name: string): Promise<void> {
+  await driveRequest(
+    `/drive/v3/files/${encodeURIComponent(fileId)}?fields=id`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+    RESUME_SCOPES,
+  );
+}
+
+export async function listChildFolders(parentId: string): Promise<{ id: string; name: string }[]> {
+  const query = new URLSearchParams({
+    q: `trashed = false and mimeType = '${folderMimeType}' and '${parentId}' in parents`,
+    fields: "nextPageToken,files(id,name)",
+    orderBy: "name",
+  });
+  const folders: { id: string; name: string }[] = [];
+  let pageToken: string | undefined;
+  do {
+    if (pageToken) query.set("pageToken", pageToken);
+    const page = await driveRequest<{ files: { id: string; name: string }[]; nextPageToken?: string }>(
+      `/drive/v3/files?${query}`,
+      undefined,
+      RESUME_SCOPES,
+    );
+    folders.push(...page.files);
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return folders;
+}
+
+/** Ensures resume OAuth is granted (Drive + Docs + Sheets). */
+export async function ensureResumeAuth(): Promise<void> {
+  await getAccessToken(RESUME_SCOPES);
+}
+
+export async function clearResumeAuth(): Promise<void> {
+  await clearAccessToken(RESUME_SCOPES);
 }
