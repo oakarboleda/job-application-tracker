@@ -55,7 +55,8 @@ label {
 
 input,
 select,
-button {
+button,
+textarea {
   font: inherit;
   color: inherit;
   background: white;
@@ -68,6 +69,13 @@ input,
 select {
   min-width: 0;
   font-weight: 400;
+}
+
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-weight: 400;
+  resize: vertical;
 }
 
 button {
