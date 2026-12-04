@@ -22,7 +22,10 @@ export type JobField =
   | "interest"
   | "url"
   | "resumeVersion"
-  | "resumeUrl";
+  | "resumeUrl"
+  | "jobDescription"
+  | "requiredQualifications"
+  | "preferredQualifications";
 
 export type JobEntry = Record<JobField, string>;
 
@@ -35,6 +38,9 @@ export interface ResumePrepPayload {
   company: string;
   role: string;
   url: string;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  jobDescription: string;
 }
 
 export interface CapturedJob {
@@ -43,4 +49,7 @@ export interface CapturedJob {
   industry: string;
   location: string;
   url: string;
+  jobDescription: string;
+  requiredQualifications: string;
+  preferredQualifications: string;
 }

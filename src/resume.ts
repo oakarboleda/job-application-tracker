@@ -6,8 +6,11 @@ import {
   type ResumeSelection,
 } from "./docs.js";
 import { ensureResumeAuth } from "./drive.js";
+import { openDrivePicker } from "./drive-picker.js";
 import { EMPLOYER_PLACEHOLDERS, type ContentLibrary } from "./library-types.js";
 import { buildMatch, validateSelection, type MatchResult } from "./match.js";
+import { extractJobPage } from "./page.js";
+import { capturedJobFromExtract } from "./scrape.js";
 import { assertResumeSettings, loadResumeSettings } from "./settings.js";
 import { existingVersionLabels, loadContentLibrary } from "./sheets.js";
 import type { JobRecord, ResumePrepPayload } from "./types.js";
@@ -23,8 +26,18 @@ const jobSummary = requireElement<HTMLParagraphElement>("#job-summary");
 const requiredInput = requireElement<HTMLTextAreaElement>("#required");
 const preferredInput = requireElement<HTMLTextAreaElement>("#preferred");
 const customFolder = requireElement<HTMLInputElement>("#custom-folder");
+const customFolderLabel = requireElement<HTMLElement>("#custom-folder-label");
+const defaultFolderLabel = requireElement<HTMLElement>("#default-folder-label");
 const besideSourceLabel = requireElement<HTMLLabelElement>("#beside-source-label");
+const besideSourceText = requireElement<HTMLElement>("#beside-source-text");
 const selectionSection = requireElement<HTMLElement>("#selection");
+const pickerDialog = requireElement<HTMLDialogElement>("#drive-picker");
+const pickerHeading = requireElement<HTMLHeadingElement>("#drive-picker-heading");
+const pickerPath = requireElement<HTMLParagraphElement>("#drive-picker-path");
+const pickerStatus = requireElement<HTMLParagraphElement>("#drive-picker-status");
+const pickerList = requireElement<HTMLUListElement>("#drive-picker-list");
+const pickerUp = requireElement<HTMLButtonElement>("#drive-picker-up");
+const pickerUseFolder = requireElement<HTMLButtonElement>("#drive-picker-use-folder");
 const warningsEl = requireElement<HTMLParagraphElement>("#warnings");
 const titleSelect = requireElement<HTMLSelectElement>("#title");
 const summarySelect = requireElement<HTMLSelectElement>("#summary");
@@ -48,7 +61,7 @@ let pendingHistory: {
 
 document.querySelector("#close")?.addEventListener("click", () => window.close());
 document.querySelector("#open-settings")?.addEventListener("click", () => {
-  void chrome.runtime.openOptionsPage();
+  void chrome.tabs.create({ url: chrome.runtime.getURL("profile.html") });
 });
 
 function selectedDestinationFolder(defaultId: string, sourceId: string): string {
@@ -59,10 +72,10 @@ function selectedDestinationFolder(defaultId: string, sourceId: string): string 
   }
   if (mode === "custom") {
     const id = customFolder.value.trim();
-    if (!id) throw new Error("Enter a custom destination folder ID.");
+    if (!id) throw new Error("Choose a custom destination folder from Drive.");
     return id;
   }
-  if (!defaultId) throw new Error("Set the default generated-resumes folder ID in Profile settings.");
+  if (!defaultId) throw new Error("Choose the default generated-resumes folder in Profile settings.");
   return defaultId;
 }
 
@@ -248,10 +261,100 @@ async function init(): Promise<void> {
   history.replaceState(null, "", location.pathname);
 
   jobSummary.textContent = `${payload.role} · ${payload.company}`;
-  status.textContent = "Paste required and preferred qualifications, then load the library.";
+  requiredInput.value = payload.requiredQualifications || payload.jobDescription;
+  preferredInput.value = payload.preferredQualifications;
+  status.textContent = payload.jobDescription
+    ? "Scraped qualifications loaded. Review them, then load the library — or scrape the job tab again."
+    : "No scraped description yet. Open the job posting and click Scrape job page.";
 
   const settings = await loadResumeSettings();
-  if (settings.sourceFolderId) besideSourceLabel.hidden = false;
+  if (settings.defaultOutputFolderName) {
+    defaultFolderLabel.textContent = `Default folder: ${settings.defaultOutputFolderName}`;
+  }
+  if (settings.sourceFolderId) {
+    besideSourceLabel.hidden = false;
+    besideSourceText.textContent = settings.sourceFolderName
+      ? `Save beside source (${settings.sourceFolderName})`
+      : "Save beside source";
+  }
+
+  requireElement<HTMLButtonElement>("#scrape-page").addEventListener("click", () => {
+    void (async () => {
+      try {
+        status.textContent = "Scraping the active job tab…";
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        // Prefer a tab whose URL matches the saved job; otherwise use the active http(s) tab.
+        const tabs = await chrome.tabs.query({ currentWindow: true });
+        const matched =
+          tabs.find((item) => item.id && item.url && payload && item.url.startsWith(payload.url.split("?")[0] || "")) ||
+          tabs.find((item) => item.active && item.id && /^https?:/.test(item.url ?? "")) ||
+          tab;
+        if (!matched?.id || !/^https?:/.test(matched.url ?? "")) {
+          throw new Error("Open the job posting in a browser tab, then scrape again.");
+        }
+        const [result] = await chrome.scripting.executeScript({
+          target: { tabId: matched.id },
+          func: extractJobPage,
+        });
+        if (!result?.result) throw new Error("No content returned from the job page.");
+        const captured = capturedJobFromExtract(result.result);
+        requiredInput.value = captured.requiredQualifications || captured.jobDescription;
+        preferredInput.value = captured.preferredQualifications;
+        payload = {
+          ...payload!,
+          requiredQualifications: captured.requiredQualifications,
+          preferredQualifications: captured.preferredQualifications,
+          jobDescription: captured.jobDescription,
+          role: captured.role || payload!.role,
+          company: captured.company || payload!.company,
+          url: captured.url || payload!.url,
+        };
+        jobSummary.textContent = `${payload.role} · ${payload.company}`;
+
+        const stored = await chrome.storage.local.get("jobs");
+        const jobs = Array.isArray(stored.jobs) ? (stored.jobs as JobRecord[]) : [];
+        const next = jobs.map((job) =>
+          job.id === payload!.jobId
+            ? {
+                ...job,
+                requiredQualifications: payload!.requiredQualifications,
+                preferredQualifications: payload!.preferredQualifications,
+                jobDescription: payload!.jobDescription,
+              }
+            : job,
+        );
+        await chrome.storage.local.set({ jobs: next });
+
+        status.textContent = captured.jobDescription
+          ? "Scraped job description from the page. Review required/preferred text, then load the library."
+          : "Scrape finished, but little description text was found. Paste qualifications manually if needed.";
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : "Could not scrape the job page.";
+      }
+    })();
+  });
+
+  requireElement<HTMLButtonElement>("#pick-custom-folder").addEventListener("click", () => {
+    void (async () => {
+      const item = await openDrivePicker({
+        title: "Choose destination folder",
+        selectFolders: true,
+        dialog: pickerDialog,
+        heading: pickerHeading,
+        path: pickerPath,
+        status: pickerStatus,
+        list: pickerList,
+        upButton: pickerUp,
+        useFolderButton: pickerUseFolder,
+      });
+      if (!item) return;
+      customFolder.value = item.id;
+      customFolderLabel.textContent = item.name;
+      const customRadio = document.querySelector<HTMLInputElement>('input[name="destination"][value="custom"]');
+      if (customRadio) customRadio.checked = true;
+      status.textContent = `Custom destination set to “${item.name}”.`;
+    })();
+  });
 
   requireElement<HTMLButtonElement>("#load-library").addEventListener("click", () => {
     void (async () => {

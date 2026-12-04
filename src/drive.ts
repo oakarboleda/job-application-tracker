@@ -1,4 +1,11 @@
-import { DRIVE_SCOPE, RESUME_SCOPES, clearAccessToken, getAccessToken, googleFetch } from "./google-auth.js";
+import {
+  DRIVE_SCOPE,
+  RESUME_SCOPES,
+  clearAccessToken,
+  getAccessToken,
+  googleFetch,
+  peekAccessToken,
+} from "./google-auth.js";
 
 const driveOrigin = "https://www.googleapis.com";
 const folderMimeType = "application/vnd.google-apps.folder";
@@ -98,25 +105,48 @@ export async function renameDriveFile(fileId: string, name: string): Promise<voi
   );
 }
 
+export const DRIVE_FOLDER_MIME = folderMimeType;
+export const DRIVE_SHEET_MIME = "application/vnd.google-apps.spreadsheet";
+export const DRIVE_DOC_MIME = docsMimeType;
+
+export interface DriveItem {
+  id: string;
+  name: string;
+  mimeType: string;
+}
+
 export async function listChildFolders(parentId: string): Promise<{ id: string; name: string }[]> {
+  const items = await listDriveChildren(parentId, [folderMimeType]);
+  return items.map(({ id, name }) => ({ id, name }));
+}
+
+/** Lists non-trashed children of a Drive folder (My Drive root when parentId is "root"). */
+export async function listDriveChildren(
+  parentId: string,
+  mimeTypes?: readonly string[],
+): Promise<DriveItem[]> {
+  const mimeClause =
+    mimeTypes && mimeTypes.length > 0
+      ? ` and (${mimeTypes.map((type) => `mimeType = '${type}'`).join(" or ")})`
+      : "";
   const query = new URLSearchParams({
-    q: `trashed = false and mimeType = '${folderMimeType}' and '${parentId}' in parents`,
-    fields: "nextPageToken,files(id,name)",
-    orderBy: "name",
+    q: `trashed = false and '${parentId}' in parents${mimeClause}`,
+    fields: "nextPageToken,files(id,name,mimeType)",
+    orderBy: "folder,name",
+    pageSize: "100",
   });
-  const folders: { id: string; name: string }[] = [];
+  const items: DriveItem[] = [];
   let pageToken: string | undefined;
   do {
     if (pageToken) query.set("pageToken", pageToken);
-    const page = await driveRequest<{ files: { id: string; name: string }[]; nextPageToken?: string }>(
-      `/drive/v3/files?${query}`,
-      undefined,
-      RESUME_SCOPES,
-    );
-    folders.push(...page.files);
+    const page = await driveRequest<{
+      files: DriveItem[];
+      nextPageToken?: string;
+    }>(`/drive/v3/files?${query}`, undefined, RESUME_SCOPES);
+    items.push(...page.files);
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return folders;
+  return items;
 }
 
 /** Ensures resume OAuth is granted (Drive + Docs + Sheets). */
@@ -126,4 +156,9 @@ export async function ensureResumeAuth(): Promise<void> {
 
 export async function clearResumeAuth(): Promise<void> {
   await clearAccessToken(RESUME_SCOPES);
+}
+
+/** True when a cached resume-scope token is still usable. */
+export async function hasResumeAuth(): Promise<boolean> {
+  return Boolean(await peekAccessToken(RESUME_SCOPES));
 }

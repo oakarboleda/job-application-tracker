@@ -1,9 +1,13 @@
 export interface ResumeLibrarySettings {
   spreadsheetId: string;
+  spreadsheetName: string;
   templateDocId: string;
+  templateDocName: string;
   defaultOutputFolderId: string;
+  defaultOutputFolderName: string;
   /** Optional source folder for “save beside source”; never chosen silently. */
   sourceFolderId: string;
+  sourceFolderName: string;
 }
 
 export type DestinationMode = "default" | "beside-source" | "custom";
