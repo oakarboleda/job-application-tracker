@@ -12,11 +12,13 @@
     "lint:js": "npm run generate:config && eslint .",
     "lint:css": "stylelint \"**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix",
+    "test": "npm run build && node --test dist/*.test.js",
     "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@types/chrome": "^0.0.287",
+    "@types/node": "^26.6.11",
     "eslint": "^9.0.0",
     "globals": "^15.0.0",
     "stylelint": "^16.0.0",

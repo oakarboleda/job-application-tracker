@@ -21,12 +21,20 @@ export type JobField =
   | "status"
   | "interest"
   | "url"
-  | "resumeVersion";
+  | "resumeVersion"
+  | "resumeUrl";
 
 export type JobEntry = Record<JobField, string>;
 
 export interface JobRecord extends JobEntry {
   id: string;
+}
+
+export interface ResumePrepPayload {
+  jobId: string;
+  company: string;
+  role: string;
+  url: string;
 }
 
 export interface CapturedJob {

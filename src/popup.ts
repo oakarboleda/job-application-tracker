@@ -1,5 +1,5 @@
 import { captureJob, fillApplication } from "./page.js";
-import type { ApplicantProfile, JobEntry, JobField, JobRecord } from "./types.js";
+import type { ApplicantProfile, JobEntry, JobField, JobRecord, ResumePrepPayload } from "./types.js";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -21,6 +21,7 @@ const fields: readonly JobField[] = [
   "interest",
   "url",
   "resumeVersion",
+  "resumeUrl",
 ];
 
 let jobs: JobRecord[] = [];
@@ -144,6 +145,7 @@ function readJobForm(): JobEntry {
     interest: get("interest"),
     url: get("url"),
     resumeVersion: get("resumeVersion"),
+    resumeUrl: get("resumeUrl"),
   };
 }
 
@@ -191,6 +193,29 @@ async function init(): Promise<void> {
   const saveCoverLetterButton = requireElement<HTMLButtonElement>("#save-cover-letter");
   let coverLetterName = "";
 
+  bind("#prepare-resume", "click", async () => {
+    const entry = readJobForm();
+    if (!entry.company || !entry.role || !entry.url) {
+      throw new Error("Save or open a job with company, role, and URL first.");
+    }
+    entry.url = jobUrl(entry.url);
+    const saved = await getSavedJobs();
+    const existing = editingId
+      ? saved.find((job) => job.id === editingId)
+      : saved.find((job) => job.url === entry.url);
+    const jobId = existing?.id ?? editingId;
+    if (!jobId) throw new Error("Save the job before preparing a resume.");
+    const id = crypto.randomUUID();
+    const key = `resume-prep:${id}`;
+    const payload: ResumePrepPayload = {
+      jobId,
+      company: entry.company,
+      role: entry.role,
+      url: entry.url,
+    };
+    await chrome.storage.session.set({ [key]: payload });
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`resume.html#${id}`) });
+  });
   bind("#cover-letter", "click", async () => {
     const { company, role } = readJobForm();
     if (!company || !role) throw new Error("Enter or capture a company and role first.");
@@ -273,8 +298,9 @@ ${signature}`;
       "Interest",
       "Job URL",
       "Resume version used",
+      "Resume Drive URL",
     ];
-    const rows = [header, ...jobs.map((job) => fields.map((field) => job[field]))];
+    const rows = [header, ...jobs.map((job) => fields.map((field) => job[field] ?? ""))];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");

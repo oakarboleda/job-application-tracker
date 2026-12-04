@@ -30,4 +30,15 @@ export default tseslint.config(
       },
     },
   },
+  {
+    files: ["src/**/*.test.ts"],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
+    },
+  },
 );

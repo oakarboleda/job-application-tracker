@@ -21,6 +21,20 @@
   <button class="primary" type="submit">Save profile</button>
   <p id="message" role="status"></p>
 </form>
+
+<section class="settings" aria-labelledby="resume-settings-heading">
+  <h2 id="resume-settings-heading">Resume library settings</h2>
+  <p>Private Google Drive and Sheets IDs stay in this browser only. Do not commit them to the repository.</p>
+  <form id="resume-settings">
+    <label>Content library spreadsheet ID<input name="spreadsheetId" autocomplete="off" spellcheck="false"></label>
+    <label>Master Docs template ID<input name="templateDocId" autocomplete="off" spellcheck="false"></label>
+    <label>Default generated-resumes folder ID<input name="defaultOutputFolderId" autocomplete="off" spellcheck="false"></label>
+    <label>Optional source folder ID (for “save beside source”)<input name="sourceFolderId" autocomplete="off" spellcheck="false"></label>
+    <button class="primary" type="submit">Save resume settings</button>
+    <p id="resume-settings-message" role="status"></p>
+  </form>
+</section>
+
 <script type="module" src="dist/profile.js"></script>
 </body>
 </html>
