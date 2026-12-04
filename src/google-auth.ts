@@ -28,6 +28,16 @@ export async function clearAccessToken(scopes: readonly string[]): Promise<void>
   await chrome.storage.session.remove(cacheKeyFor(scopes));
 }
 
+/** Returns a still-valid cached token without launching the OAuth UI. */
+export async function peekAccessToken(scopes: readonly string[]): Promise<string | undefined> {
+  const key = cacheKeyFor(scopes);
+  const cached = (await chrome.storage.session.get(key))[key] as CachedToken | undefined;
+  if (cached && cached.expiresAt - tokenRefreshMarginMs > Date.now()) {
+    return cached.accessToken;
+  }
+  return undefined;
+}
+
 /**
  * Signs in with Google through chrome.identity.launchWebAuthFlow (implicit grant).
  * The token is cached in session storage, keyed by the sorted scope set.

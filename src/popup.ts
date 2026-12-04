@@ -1,4 +1,5 @@
-import { captureJob, fillApplication } from "./page.js";
+import { extractJobPage, fillApplication } from "./page.js";
+import { capturedJobFromExtract } from "./scrape.js";
 import type { ApplicantProfile, JobEntry, JobField, JobRecord, ResumePrepPayload } from "./types.js";
 
 function requireElement<T extends Element>(selector: string): T {
@@ -20,6 +21,9 @@ const fields: readonly JobField[] = [
   "status",
   "interest",
   "url",
+  "requiredQualifications",
+  "preferredQualifications",
+  "jobDescription",
   "resumeVersion",
   "resumeUrl",
 ];
@@ -33,7 +37,11 @@ function show(text: string): void {
 
 function setFormField(name: string, value: string): void {
   const control = form.elements.namedItem(name);
-  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement ||
+    control instanceof HTMLTextAreaElement
+  ) {
     control.value = value;
   }
 }
@@ -144,6 +152,9 @@ function readJobForm(): JobEntry {
     status: get("status"),
     interest: get("interest"),
     url: get("url"),
+    requiredQualifications: get("requiredQualifications"),
+    preferredQualifications: get("preferredQualifications"),
+    jobDescription: get("jobDescription"),
     resumeVersion: get("resumeVersion"),
     resumeUrl: get("resumeUrl"),
   };
@@ -153,17 +164,35 @@ async function init(): Promise<void> {
   jobs = await getSavedJobs();
   renderJobs();
 
-  bind("#profile", "click", () => chrome.runtime.openOptionsPage());
+  bind("#profile", "click", async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("profile.html") });
+  });
   bind("#clear", "click", () => {
     editingId = undefined;
     form.reset();
   });
   bind("#capture", "click", async () => {
-    const captured = await runOnPage(captureJob, []);
+    const extract = await runOnPage(extractJobPage, []);
+    const captured = capturedJobFromExtract(extract);
     const existing = jobs.find((job) => job.url === captured.url);
     if (existing) {
       openJob(existing);
-      show("This job is already saved.");
+      for (const field of [
+        "requiredQualifications",
+        "preferredQualifications",
+        "jobDescription",
+        "company",
+        "role",
+        "industry",
+        "location",
+      ] as const) {
+        if (captured[field]) setFormField(field, captured[field]);
+      }
+      show(
+        captured.jobDescription
+          ? "Updated scraped job description on the saved job. Review and save."
+          : "This job is already saved. Little description text was found on the page.",
+      );
       return;
     }
     editingId = undefined;
@@ -171,12 +200,16 @@ async function init(): Promise<void> {
     for (const [key, value] of Object.entries(captured) as [string, string][]) {
       setFormField(key, value);
     }
-    show("Review captured details before saving.");
+    show(
+      captured.jobDescription
+        ? "Captured job and scraped description. Review before saving."
+        : "Captured job metadata, but little description text was found. Review before saving.",
+    );
   });
   bind("#fill", "click", async () => {
     const applicant = await getApplicant();
     if (!applicant || !Object.values(applicant).some(Boolean)) {
-      await chrome.runtime.openOptionsPage();
+      await chrome.tabs.create({ url: chrome.runtime.getURL("profile.html") });
       return;
     }
     const count = await runOnPage(fillApplication, [applicant]);
@@ -205,6 +238,25 @@ async function init(): Promise<void> {
       : saved.find((job) => job.url === entry.url);
     const jobId = existing?.id ?? editingId;
     if (!jobId) throw new Error("Save the job before preparing a resume.");
+
+    let requiredQualifications = entry.requiredQualifications;
+    let preferredQualifications = entry.preferredQualifications;
+    let jobDescription = entry.jobDescription;
+    try {
+      const extract = await runOnPage(extractJobPage, []);
+      const scraped = capturedJobFromExtract(extract);
+      if (scraped.jobDescription) {
+        requiredQualifications = scraped.requiredQualifications || scraped.jobDescription;
+        preferredQualifications = scraped.preferredQualifications;
+        jobDescription = scraped.jobDescription;
+        setFormField("requiredQualifications", requiredQualifications);
+        setFormField("preferredQualifications", preferredQualifications);
+        setFormField("jobDescription", jobDescription);
+      }
+    } catch {
+      // Use whatever was already captured/saved if the active tab is not scrapable.
+    }
+
     const id = crypto.randomUUID();
     const key = `resume-prep:${id}`;
     const payload: ResumePrepPayload = {
@@ -212,6 +264,9 @@ async function init(): Promise<void> {
       company: entry.company,
       role: entry.role,
       url: entry.url,
+      requiredQualifications,
+      preferredQualifications,
+      jobDescription,
     };
     await chrome.storage.session.set({ [key]: payload });
     await chrome.tabs.create({ url: chrome.runtime.getURL(`resume.html#${id}`) });
@@ -297,6 +352,9 @@ ${signature}`;
       "Status",
       "Interest",
       "Job URL",
+      "Required qualifications",
+      "Preferred qualifications",
+      "Job description",
       "Resume version used",
       "Resume Drive URL",
     ];

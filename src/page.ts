@@ -1,80 +1,103 @@
-import type { ApplicantProfile, CapturedJob } from "./types.js";
+import type { ApplicantProfile } from "./types.js";
+import type { JobPageExtract } from "./scrape.js";
 
-// Chrome serializes these functions, so each one is self-contained.
-export function captureJob(): CapturedJob {
+/**
+ * Runs inside the job tab via chrome.scripting.executeScript.
+ * Must stay self-contained (no closed-over imports) so Chrome can serialize it.
+ */
+export function extractJobPage(): JobPageExtract {
   const clean = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-  function findPosting(value: unknown): Record<string, unknown> | null {
-    if (!value || typeof value !== "object") return null;
-    if (Array.isArray(value)) {
-      return value.map(findPosting).find((item): item is Record<string, unknown> => item !== null) ?? null;
-    }
-    const record = value as Record<string, unknown>;
-    if ([record["@type"]].flat().some((type) => typeof type === "string" && /(^|\/)JobPosting$/.test(type))) {
-      return record;
-    }
-    return findPosting(record["@graph"]) ?? findPosting(record.mainEntity);
-  }
-
-  let posting: Record<string, unknown> | null = null;
+  const jsonLdText: string[] = [];
   for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    try {
-      const content = script.textContent;
-      if (!content) continue;
-      posting = findPosting(JSON.parse(content));
-      if (posting) break;
-    } catch {
-      // Individual pages sometimes contain malformed structured data.
-    }
+    const content = script.textContent;
+    if (content?.trim()) jsonLdText.push(content);
   }
 
   const meta = (name: string): string =>
-    clean(document.querySelector<HTMLMetaElement>('meta[property="' + name + '"]')?.content);
-  const title =
-    clean(posting?.title) ||
-    clean(document.querySelector("main h1, h1")?.textContent) ||
-    meta("og:title");
+    clean(document.querySelector<HTMLMetaElement>(`meta[property="${name}"]`)?.content) ||
+    clean(document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content);
 
-  const locations = [posting?.jobLocation]
-    .flat()
-    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    .map((item) => {
-      const address = item.address;
-      if (typeof address === "string") return clean(address);
-      if (!address || typeof address !== "object") return "";
-      const addr = address as Record<string, unknown>;
-      const country = addr.addressCountry;
-      const countryValue =
-        country && typeof country === "object"
-          ? (country as Record<string, unknown>).name
-          : country;
-      return [addr.addressLocality, addr.addressRegion, countryValue]
-        .map(clean)
-        .filter(Boolean)
-        .join(", ");
-    })
-    .filter(Boolean);
+  const descriptionSelectors = [
+    '[data-testid="job-description"]',
+    '[data-testid="jobDescription"]',
+    ".job-description",
+    "#job-description",
+    ".jobDescription",
+    ".job_description",
+    ".description__text",
+    ".posting-description",
+    ".job-details",
+    ".job-details__description",
+    "[class*='jobDescription']",
+    "[class*='job-description']",
+    "[class*='JobDescription']",
+    "article",
+    "main",
+  ];
 
-  if (posting?.jobLocationType === "TELECOMMUTE") locations.unshift("Remote");
+  const junkSelector =
+    "script, style, noscript, svg, nav, header, footer, aside, form, iframe, button, [hidden], [aria-hidden='true']";
 
-  const url = new URL(location.href);
-  for (const key of [...url.searchParams.keys()]) {
-    if (/^(utm_.*|gh_src|lever-source|fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
+  function visibleText(root: Element): string {
+    const clone = root.cloneNode(true) as Element;
+    for (const node of clone.querySelectorAll(junkSelector)) node.remove();
+    return (clone.textContent || "").replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
-  const hiringOrg = posting?.hiringOrganization;
-  const company = clean(
-    hiringOrg && typeof hiringOrg === "object"
-      ? (hiringOrg as Record<string, unknown>).name
-      : "",
-  );
+  let descriptionRoot: Element | null = null;
+  for (const selector of descriptionSelectors) {
+    const candidate = document.querySelector(selector);
+    if (!candidate) continue;
+    const text = visibleText(candidate);
+    if (text.length < 80) continue;
+    descriptionRoot = candidate;
+    break;
+  }
+  if (!descriptionRoot) {
+    descriptionRoot = document.querySelector("main") || document.body;
+  }
+
+  const sectionBlocks: { heading: string; text: string }[] = [];
+  if (descriptionRoot) {
+    const headingNodes = descriptionRoot.querySelectorAll("h1, h2, h3, h4, strong");
+    for (const heading of headingNodes) {
+      const title = clean(heading.textContent);
+      if (!title || title.length > 100) continue;
+      if (
+        !/\b(required|requirements|preferred|qualifications|nice to have|must have|minimum|bonus|responsibilities|about the (role|job)|what you)\b/i.test(
+          title,
+        )
+      ) {
+        continue;
+      }
+
+      const parts: string[] = [];
+      let node: Element | null = heading.nextElementSibling;
+      while (node && !/^H[1-4]$/.test(node.tagName)) {
+        if (/^H[1-4]$/.test(node.tagName)) break;
+        if (node.matches(junkSelector)) {
+          node = node.nextElementSibling;
+          continue;
+        }
+        const text = visibleText(node);
+        if (text) parts.push(text);
+        node = node.nextElementSibling;
+        if (parts.join("\n").length > 8000) break;
+      }
+      if (parts.length) sectionBlocks.push({ heading: title, text: parts.join("\n\n") });
+    }
+  }
 
   return {
-    company,
-    role: title,
-    industry: [posting?.industry].flat().map(clean).filter(Boolean).join(", "),
-    location: [...new Set(locations)].join(" / "),
-    url: url.href,
+    url: location.href,
+    jsonLdText,
+    metaOgTitle: meta("og:title"),
+    metaDescription: meta("og:description") || meta("description"),
+    h1: clean(document.querySelector("main h1, h1")?.textContent),
+    descriptionHtml: descriptionRoot ? descriptionRoot.innerHTML.slice(0, 200_000) : "",
+    descriptionText: descriptionRoot ? visibleText(descriptionRoot).slice(0, 50_000) : "",
+    sectionBlocks,
   };
 }
 

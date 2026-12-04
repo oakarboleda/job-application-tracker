@@ -109,6 +109,42 @@ fieldset > label {
   padding-top: 8px;
 }
 
+.picker-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ccd7d8;
+}
+
+.picker-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.picker-value {
+  margin: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.picker-path {
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.drive-list {
+  max-height: 280px;
+  margin: 0 0 12px;
+}
+
+#drive-picker {
+  width: min(520px, 92vw);
+}
+
 input,
 select {
   min-width: 0;
