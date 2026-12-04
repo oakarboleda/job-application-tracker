@@ -20,7 +20,7 @@ Some postings omit company, industry, or location metadata. Some applications us
 
 ## Save cover letters to Google Drive
 
-After generating a letter, click **Save to Google Drive**, then confirm with **Save cover letter**. Chrome asks for Google authorization when needed. The tracker saves a UTF-8 text file named `Cover Letter - Company - Role.txt` in **My Drive / Resumes / 2027 / Cover Letters** and provides a link to the uploaded file. Create **Resumes / 2027** in My Drive first. The tracker creates **Cover Letters** when needed.
+After generating a letter, click **Save to Google Drive**. The save page opens at **My Drive** and lists its folders. Open folders to pick a destination, use **Up** to go back, or enter a name and click **Create folder here** to make a new folder in the current location. Click **Save cover letter here** to save a UTF-8 text file named `Cover Letter - Company - Role.txt` in the folder shown under **Save to**, then open the link to the uploaded file. Chrome asks for Google authorization when the page first loads.
 
 ### Google Drive setup
 

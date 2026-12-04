@@ -5,9 +5,19 @@
 <main>
   <h1>Save cover letter to Google Drive</h1>
   <p id="file-name"></p>
-  <p>Save to My Drive / Resumes / 2027 / Cover Letters. The extension will create the Cover Letters folder if it’s missing.</p>
+  <p>Choose where to save it in My Drive. Open a folder, or create a new one in the current folder.</p>
+  <p id="location"></p>
   <div class="actions">
-    <button id="save" class="primary" type="button" disabled>Save cover letter</button>
+    <button id="up" type="button" disabled>Up</button>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
+  <ul id="folders" aria-label="Folders in this location"></ul>
+  <form id="new-folder" class="actions">
+    <input id="new-folder-name" type="text" placeholder="New folder name" aria-label="New folder name" maxlength="255" required>
+    <button type="submit">Create folder here</button>
+  </form>
+  <div class="actions">
+    <button id="save" class="primary" type="button" disabled>Save cover letter here</button>
     <button id="close" type="button">Close</button>
     <a id="drive-link" target="_blank" rel="noopener" hidden>Open in Google Drive</a>
   </div>
