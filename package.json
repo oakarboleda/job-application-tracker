@@ -6,17 +6,25 @@
   "description": "Fill application contact fields and track jobs from your browser.",
   "scripts": {
     "generate:config": "node scripts/generate-config.mjs",
-    "build": "npm run generate:config && tsc",
+    "build:scrape": "node scripts/build-scrape.mjs",
+    "build": "npm run generate:config && tsc && npm run build:scrape",
     "typecheck": "npm run generate:config && tsc --noEmit",
     "lint": "npm run lint:js && npm run lint:css",
     "lint:js": "npm run generate:config && eslint .",
     "lint:css": "stylelint \"**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix",
+    "test": "npm run build && node --test dist/scrape.test.js",
     "prepare": "git config core.hooksPath .githooks"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@types/chrome": "^0.0.287",
+    "@types/mozilla-readability": "^0.2.1",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "globals": "^15.0.0",
     "stylelint": "^16.0.0",

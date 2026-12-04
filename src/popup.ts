@@ -1,5 +1,5 @@
-import { captureJob, fillApplication } from "./page.js";
-import type { ApplicantProfile, JobEntry, JobField, JobRecord } from "./types.js";
+import { fillApplication } from "./page.js";
+import type { ApplicantProfile, CapturedJob, JobEntry, JobField, JobRecord } from "./types.js";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -20,6 +20,9 @@ const fields: readonly JobField[] = [
   "status",
   "interest",
   "url",
+  "requiredQualifications",
+  "preferredQualifications",
+  "jobDescription",
   "resumeVersion",
 ];
 
@@ -32,7 +35,11 @@ function show(text: string): void {
 
 function setFormField(name: string, value: string): void {
   const control = form.elements.namedItem(name);
-  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement ||
+    control instanceof HTMLTextAreaElement
+  ) {
     control.value = value;
   }
 }
@@ -74,17 +81,22 @@ function jobUrl(value: string): string {
   return url.href;
 }
 
-async function runOnPage<TArgs extends unknown[], TResult>(
-  func: (...args: TArgs) => TResult,
-  args: TArgs,
-): Promise<TResult> {
+async function activeHttpTabId(): Promise<number> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) {
     throw new Error("Open a job or application web page first.");
   }
+  return tab.id;
+}
+
+async function runOnPage<TArgs extends unknown[], TResult>(
+  func: (...args: TArgs) => TResult,
+  args: TArgs,
+): Promise<TResult> {
+  const tabId = await activeHttpTabId();
   try {
     const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: { tabId },
       func,
       args,
     });
@@ -95,6 +107,34 @@ async function runOnPage<TArgs extends unknown[], TResult>(
   } catch {
     throw new Error(
       "Chrome could not access this page. Open the posting or form in its own tab and try again.",
+    );
+  }
+}
+
+/** JSON-LD first, then Mozilla Readability — bundled inject so Readability can load in MV3. */
+async function scrapeActiveJobPage(): Promise<CapturedJob> {
+  const tabId = await activeHttpTabId();
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["dist/job-scrape-inject.js"],
+    });
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
+          .__jatScrapeJobPage;
+        if (typeof scrape !== "function") return null;
+        return scrape();
+      },
+    });
+    const captured = result?.result;
+    if (!captured) throw new Error("No scrape result returned from the page.");
+    return captured;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Open a job")) throw error;
+    throw new Error(
+      "Chrome could not scrape this page. Open the posting in its own tab and try again.",
     );
   }
 }
@@ -143,6 +183,9 @@ function readJobForm(): JobEntry {
     status: get("status"),
     interest: get("interest"),
     url: get("url"),
+    requiredQualifications: get("requiredQualifications"),
+    preferredQualifications: get("preferredQualifications"),
+    jobDescription: get("jobDescription"),
     resumeVersion: get("resumeVersion"),
   };
 }
@@ -157,19 +200,46 @@ async function init(): Promise<void> {
     form.reset();
   });
   bind("#capture", "click", async () => {
-    const captured = await runOnPage(captureJob, []);
+    const captured = await scrapeActiveJobPage();
+    const formFields: JobField[] = [
+      "company",
+      "role",
+      "industry",
+      "location",
+      "url",
+      "requiredQualifications",
+      "preferredQualifications",
+      "jobDescription",
+    ];
     const existing = jobs.find((job) => job.url === captured.url);
     if (existing) {
       openJob(existing);
-      show("This job is already saved.");
+      for (const field of formFields) {
+        const value = captured[field as keyof CapturedJob];
+        if (typeof value === "string" && value) setFormField(field, value);
+      }
+      show(
+        captured.descriptionSource === "json-ld"
+          ? "Updated from JSON-LD job posting data. Review and save."
+          : captured.descriptionSource === "readability"
+            ? "Updated via Readability (no JSON-LD description). Review and save."
+            : "Job already saved; little description text was found. Review and save.",
+      );
       return;
     }
     editingId = undefined;
     form.reset();
-    for (const [key, value] of Object.entries(captured) as [string, string][]) {
-      setFormField(key, value);
+    for (const field of formFields) {
+      const value = captured[field as keyof CapturedJob];
+      if (typeof value === "string") setFormField(field, value);
     }
-    show("Review captured details before saving.");
+    show(
+      captured.descriptionSource === "json-ld"
+        ? "Captured from JSON-LD. Review before saving."
+        : captured.descriptionSource === "readability"
+          ? "Captured with Readability fallback. Review before saving."
+          : "Captured metadata, but little description text was found. Review before saving.",
+    );
   });
   bind("#fill", "click", async () => {
     const applicant = await getApplicant();
@@ -272,9 +342,12 @@ ${signature}`;
       "Status",
       "Interest",
       "Job URL",
+      "Required qualifications",
+      "Preferred qualifications",
+      "Job description",
       "Resume version used",
     ];
-    const rows = [header, ...jobs.map((job) => fields.map((field) => job[field]))];
+    const rows = [header, ...jobs.map((job) => fields.map((field) => job[field] ?? ""))];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");

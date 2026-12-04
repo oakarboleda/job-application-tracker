@@ -21,6 +21,9 @@ export type JobField =
   | "status"
   | "interest"
   | "url"
+  | "requiredQualifications"
+  | "preferredQualifications"
+  | "jobDescription"
   | "resumeVersion";
 
 export type JobEntry = Record<JobField, string>;
@@ -35,4 +38,8 @@ export interface CapturedJob {
   industry: string;
   location: string;
   url: string;
+  jobDescription: string;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  descriptionSource: "json-ld" | "readability" | "none";
 }

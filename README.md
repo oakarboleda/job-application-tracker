@@ -11,7 +11,7 @@ A standalone Chrome extension. Your applicant profile and saved jobs live in Chr
 
 ## Use
 
-- On a job posting, click **Capture job**. The extension reads structured job data when available and falls back to a page heading or social title for the role. Review the result, add any missing details, and click **Save job**.
+- On a job posting, click **Capture job**. The extension prefers **JSON-LD `JobPosting`** metadata (including the description), then falls back to **Mozilla Readability** for main page content. It splits required vs preferred qualifications when those headings appear. Review the result, add any missing details, and click **Save job**.
 - On an application page, click **Fill application**. The extension fills matching empty contact fields in the main page. Review the answers and submit through the employer's form. For multi-step forms, click **Fill application** again on the next step.
 - Choose a listing under **Saved jobs** to edit it. Enter the resume version as a label and upload your resume through the employer's form.
 - **Export CSV** downloads the eight tracker fields for use in a spreadsheet. This release has no server or account sync.
@@ -34,3 +34,12 @@ After generating a letter, click **Save to Google Drive**, then confirm with **S
 
    `.env` is gitignored. `npm run build` reads it and writes the gitignored `src/config.ts`. Use the Drive scope on the consent screen as well. The tracker uses it to locate and save into existing folders in My Drive.
 4. Run `npm run build` and reload the extension at `chrome://extensions`.
+
+## Development
+
+```bash
+npm run build
+npm run typecheck
+npm run lint
+npm test
+```
