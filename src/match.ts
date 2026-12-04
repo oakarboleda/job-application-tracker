@@ -19,9 +19,54 @@ const DISTINCT_TECH = [
   ["react native", "react"],
 ] as const;
 
+const STOPWORDS = new Set([
+  "with",
+  "that",
+  "this",
+  "from",
+  "have",
+  "will",
+  "your",
+  "their",
+  "about",
+  "into",
+  "over",
+  "under",
+  "than",
+  "then",
+  "also",
+  "such",
+  "using",
+  "work",
+  "team",
+  "role",
+  "years",
+  "year",
+  "experience",
+  "ability",
+  "strong",
+  "must",
+  "plus",
+  "able",
+  "including",
+  "across",
+  "within",
+  "other",
+  "and",
+  "the",
+  "for",
+  "our",
+  "you",
+  "are",
+  "job",
+  "description",
+]);
+
 export interface MatchInput {
   requiredText: string;
   preferredText: string;
+  /** Full scraped posting text; used when required/preferred are thin and for extra keyword hits. */
+  jobDescription?: string;
   advertisedTitle: string;
 }
 
@@ -30,6 +75,7 @@ export interface RankedBullet {
   score: number;
   matchedRequired: string[];
   matchedPreferred: string[];
+  matchedDescription: string[];
 }
 
 export interface EmployerSelection {
@@ -50,6 +96,7 @@ export interface MatchResult {
   approvedSkills: SkillRow[];
   selectedSkillIds: string[];
   employers: EmployerSelection[];
+  jdKeywords: string[];
   keywordsWithoutEvidence: string[];
   unrecognizedTerms: string[];
   warnings: string[];
@@ -67,9 +114,21 @@ function tokenize(text: string): string[] {
     .filter((token) => token.length > 1);
 }
 
+function significantTokens(text: string): string[] {
+  return [...new Set(tokenize(text).filter((token) => token.length >= 3 && !STOPWORDS.has(token)))];
+}
+
 function expandKeywordTerms(keyword: KeywordRow): string[] {
   const terms = [keyword.primaryKeyword, ...keyword.alternateTerminology.split(/[,;/|]/)];
   return terms.map(normalize).filter(Boolean);
+}
+
+/** Keyword bank is vocabulary for matching; only exclude explicitly rejected rows. */
+function keywordUsableForMatching(keyword: KeywordRow): boolean {
+  const status = normalize(keyword.status);
+  if (!status) return true;
+  if (["not approved", "rejected", "do not use", "blocked"].includes(status)) return false;
+  return true;
 }
 
 /**
@@ -81,14 +140,12 @@ export function termMatches(haystack: string, needle: string): boolean {
   const n = normalize(needle);
   if (!n || !h) return false;
 
-  // Java must not match inside JavaScript.
   if (n === "java") {
     return /(?:^|[^a-z0-9])java(?:[^a-z0-9]|$)/.test(h);
   }
   if (n === "javascript" || n === "js") {
     return /\bjavascript\b/.test(h) || /(?:^|[^a-z0-9])js(?:[^a-z0-9]|$)/.test(h);
   }
-  // React must not match solely because React Native is present.
   if (n === "react native") {
     return h.includes("react native");
   }
@@ -132,63 +189,145 @@ function bulletKeywordText(
   return [bullet.existingBullet, bullet.metricsOutcomes, ...mapped].join(" ");
 }
 
-function scoreBullet(
+function corpusForMatch(input: MatchInput): {
+  required: string;
+  preferred: string;
+  description: string;
+  full: string;
+} {
+  const description = input.jobDescription?.trim() ?? "";
+  const required = input.requiredText.trim() || description;
+  const preferred = input.preferredText.trim();
+  const full = [input.requiredText, input.preferredText, description].filter((part) => part.trim()).join("\n");
+  return { required, preferred, description, full };
+}
+
+/** Keywords from the bank that appear in the job description corpus. */
+export function extractJdKeywords(fullJd: string, keywords: KeywordRow[]): string[] {
+  const found: string[] = [];
+  for (const keyword of keywords) {
+    if (!keywordUsableForMatching(keyword)) continue;
+    for (const term of expandKeywordTerms(keyword)) {
+      if (!termMatches(fullJd, term)) continue;
+      const label = keyword.primaryKeyword || term;
+      if (!found.some((item) => normalize(item) === normalize(label))) found.push(label);
+      break;
+    }
+  }
+  return found;
+}
+
+export function scoreBullet(
   bullet: BulletRow,
   requiredText: string,
   preferredText: string,
+  descriptionText: string,
   mappings: BulletKeywordRow[],
   keywords: KeywordRow[],
 ): RankedBullet {
   const text = bulletKeywordText(bullet, mappings, keywords);
   const matchedRequired: string[] = [];
   const matchedPreferred: string[] = [];
+  const matchedDescription: string[] = [];
   let score = 0;
 
   for (const keyword of keywords) {
-    if (!isApproved(keyword.status) && keyword.status.trim() !== "") {
-      // usage rules that are not approved still inform vocabulary when Status allows matching
-    }
+    if (!keywordUsableForMatching(keyword)) continue;
     for (const term of expandKeywordTerms(keyword)) {
-      if (!termMatches(requiredText, term)) continue;
       if (!termMatches(text, term)) continue;
-      if (!matchedRequired.includes(term)) {
+
+      if (termMatches(requiredText, term) && !matchedRequired.includes(term)) {
         matchedRequired.push(term);
         score += 10;
+        continue;
       }
-    }
-    for (const term of expandKeywordTerms(keyword)) {
-      if (!termMatches(preferredText, term)) continue;
-      if (!termMatches(text, term)) continue;
-      if (!matchedPreferred.includes(term)) {
+      if (termMatches(preferredText, term) && !matchedPreferred.includes(term)) {
         matchedPreferred.push(term);
         score += 4;
+        continue;
+      }
+      if (
+        descriptionText &&
+        termMatches(descriptionText, term) &&
+        !matchedRequired.includes(term) &&
+        !matchedPreferred.includes(term) &&
+        !matchedDescription.includes(term)
+      ) {
+        matchedDescription.push(term);
+        score += 3;
       }
     }
   }
 
-  // Personal contribution / scope / seniority heuristics from wording
+  // Direct overlap with significant JD tokens even when the keyword bank is sparse.
+  const jdTokens = [
+    ...significantTokens(requiredText).map((token) => ({ token, weight: 2 })),
+    ...significantTokens(preferredText).map((token) => ({ token, weight: 1 })),
+    ...significantTokens(descriptionText).map((token) => ({ token, weight: 1 })),
+  ];
+  const seenDirect = new Set<string>([...matchedRequired, ...matchedPreferred, ...matchedDescription].map(normalize));
+  let directHits = 0;
+  for (const { token, weight } of jdTokens) {
+    if (seenDirect.has(token)) continue;
+    if (!termMatches(text, token)) continue;
+    seenDirect.add(token);
+    matchedDescription.push(token);
+    score += weight;
+    directHits += 1;
+    if (directHits >= 8) break;
+  }
+
   if (/\b(led|owned|architected|mentored|spearheaded)\b/i.test(bullet.existingBullet)) score += 3;
   if (/\b(built|implemented|designed|shipped|launched)\b/i.test(bullet.existingBullet)) score += 2;
   if (bullet.metricsOutcomes.trim()) score += 2;
 
-  return { bullet, score, matchedRequired, matchedPreferred };
+  return { bullet, score, matchedRequired, matchedPreferred, matchedDescription };
 }
 
-function selectDistinctBullets(ranked: RankedBullet[], count: number): BulletRow[] {
-  const selected: BulletRow[] = [];
+function coverageTerms(candidate: RankedBullet): string[] {
+  return [...candidate.matchedRequired, ...candidate.matchedPreferred, ...candidate.matchedDescription].map(normalize);
+}
+
+/**
+ * Pick up to `count` bullets: prefer score, then new keyword coverage for variety.
+ */
+export function selectDistinctBullets(ranked: RankedBullet[], count: number): BulletRow[] {
+  const selected: RankedBullet[] = [];
   const seenIds = new Set<string>();
   const seenWording = new Set<string>();
+  const covered = new Set<string>();
+  const remaining = [...ranked].sort(
+    (a, b) => b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId),
+  );
 
-  for (const candidate of ranked) {
-    const id = candidate.bullet.bulletId;
-    const wording = normalize(candidate.bullet.existingBullet);
-    if (seenIds.has(id) || seenWording.has(wording)) continue;
-    seenIds.add(id);
+  while (selected.length < count && remaining.length) {
+    let bestIndex = 0;
+    let bestGain = -1;
+    for (let index = 0; index < remaining.length; index += 1) {
+      const candidate = remaining[index]!;
+      const id = candidate.bullet.bulletId;
+      const wording = normalize(candidate.bullet.existingBullet);
+      if (seenIds.has(id) || seenWording.has(wording)) continue;
+      const terms = coverageTerms(candidate);
+      const novel = terms.filter((term) => !covered.has(term)).length;
+      const gain = candidate.score * 10 + novel * 5;
+      if (gain > bestGain) {
+        bestGain = gain;
+        bestIndex = index;
+      }
+    }
+
+    const chosen = remaining.splice(bestIndex, 1)[0];
+    if (!chosen) break;
+    const wording = normalize(chosen.bullet.existingBullet);
+    if (seenIds.has(chosen.bullet.bulletId) || seenWording.has(wording)) continue;
+    seenIds.add(chosen.bullet.bulletId);
     seenWording.add(wording);
-    selected.push(candidate.bullet);
-    if (selected.length === count) break;
+    for (const term of coverageTerms(chosen)) covered.add(term);
+    selected.push(chosen);
   }
-  return selected;
+
+  return selected.map((row) => row.bullet);
 }
 
 function findEmployersForAliases(employment: EmploymentRow[], aliases: readonly string[]): EmploymentRow[] {
@@ -200,16 +339,35 @@ function findEmployersForAliases(employment: EmploymentRow[], aliases: readonly 
   });
 }
 
+function scoreTextAgainstJd(text: string, required: string, preferred: string, full: string, keywords: KeywordRow[]): number {
+  let score = 0;
+  for (const keyword of keywords) {
+    if (!keywordUsableForMatching(keyword)) continue;
+    for (const term of expandKeywordTerms(keyword)) {
+      if (!termMatches(text, term)) continue;
+      if (termMatches(required, term)) score += 10;
+      else if (termMatches(preferred, term)) score += 4;
+      else if (termMatches(full, term)) score += 3;
+    }
+  }
+  for (const token of significantTokens(full).slice(0, 40)) {
+    if (termMatches(text, token)) score += 1;
+  }
+  return score;
+}
+
 export function findKeywordsWithoutEvidence(
   requiredText: string,
   preferredText: string,
+  descriptionText: string,
   library: ContentLibrary,
 ): { withoutEvidence: string[]; unrecognized: string[] } {
-  const jd = `${requiredText}\n${preferredText}`;
+  const jd = `${requiredText}\n${preferredText}\n${descriptionText}`;
   const withoutEvidence: string[] = [];
   const bankTerms = new Set<string>();
 
   for (const keyword of library.keywords) {
+    if (!keywordUsableForMatching(keyword)) continue;
     for (const term of expandKeywordTerms(keyword)) {
       bankTerms.add(term);
       if (!termMatches(jd, term)) continue;
@@ -227,7 +385,7 @@ export function findKeywordsWithoutEvidence(
   }
 
   const unrecognized: string[] = [];
-  for (const token of tokenize(`${requiredText} ${preferredText}`)) {
+  for (const token of significantTokens(jd)) {
     if (token.length < 4) continue;
     let found = false;
     for (const term of bankTerms) {
@@ -235,14 +393,6 @@ export function findKeywordsWithoutEvidence(
         found = true;
         break;
       }
-    }
-    // Skip common English filler
-    if (
-      /^(with|that|this|from|have|will|your|their|about|into|over|under|than|then|also|such|using|work|team|role|years?|experience|ability|strong)$/.test(
-        token,
-      )
-    ) {
-      continue;
     }
     if (!found && !unrecognized.includes(token)) unrecognized.push(token);
   }
@@ -253,13 +403,28 @@ export function findKeywordsWithoutEvidence(
 export function buildMatch(library: ContentLibrary, input: MatchInput): MatchResult {
   const warnings: string[] = [];
   const blockers: string[] = [];
+  const { required, preferred, description, full } = corpusForMatch(input);
+  const jdKeywords = extractJdKeywords(full || required, library.keywords);
+
+  if (!full.trim()) {
+    warnings.push("No job description or qualifications text provided. Matching cannot rank bullets by keywords.");
+  } else if (jdKeywords.length) {
+    warnings.push(`Job-description keywords considered: ${jdKeywords.slice(0, 15).join(", ")}${jdKeywords.length > 15 ? "…" : ""}.`);
+  }
 
   const approvedTitles = library.jobTitles.filter((row) => isApproved(row.approved));
-  const titleMatch = approvedTitles.find((row) => normalize(row.jobTitle) === normalize(input.advertisedTitle));
-  const selectedTitle = titleMatch ?? approvedTitles[0];
-  if (!titleMatch && input.advertisedTitle.trim()) {
+  const scoredTitles = approvedTitles
+    .map((title) => ({
+      title,
+      score:
+        (normalize(title.jobTitle) === normalize(input.advertisedTitle) ? 100 : 0) +
+        scoreTextAgainstJd(title.jobTitle, required, preferred, full, library.keywords),
+    }))
+    .sort((a, b) => b.score - a.score || a.title.id.localeCompare(b.title.id));
+  const selectedTitle = scoredTitles[0]?.title;
+  if (selectedTitle && normalize(selectedTitle.jobTitle) !== normalize(input.advertisedTitle) && input.advertisedTitle.trim()) {
     warnings.push(
-      `Advertised title “${input.advertisedTitle}” is not an approved headline. Choose an approved title before saving.`,
+      `Suggested headline “${selectedTitle.jobTitle}” from keyword fit (advertised title was “${input.advertisedTitle}”).`,
     );
   }
   if (approvedTitles.length === 0) {
@@ -267,17 +432,42 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   }
 
   const approvedSummaries = library.summaries.filter((row) => isApproved(row.status));
-  const selectedSummary = approvedSummaries[0];
+  const scoredSummaries = approvedSummaries
+    .map((summary) => ({
+      summary,
+      score: scoreTextAgainstJd(
+        `${summary.focus} ${summary.summary}`,
+        required,
+        preferred,
+        full,
+        library.keywords,
+      ),
+    }))
+    .sort((a, b) => b.score - a.score || a.summary.summaryId.localeCompare(b.summary.summaryId));
+  const selectedSummary = scoredSummaries[0]?.summary;
   if (!selectedSummary) {
     warnings.push("No approved professional summary is available. Leave the summary unresolved until wording is approved.");
+  } else if ((scoredSummaries[0]?.score ?? 0) === 0) {
+    warnings.push("No summary strongly matched the job keywords; using the first approved summary.");
   }
 
   const approvedSkills = library.skills.filter((row) => isApproved(row.verified));
-  const selectedSkillIds = approvedSkills.map((skill) => skill.skillId);
+  const scoredSkills = approvedSkills
+    .map((skill) => ({
+      skill,
+      score: scoreTextAgainstJd(skill.skill, required, preferred, full, library.keywords),
+    }))
+    .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId));
+  const matchedSkills = scoredSkills.filter((row) => row.score > 0).map((row) => row.skill.skillId);
+  const selectedSkillIds = matchedSkills.length ? matchedSkills : [];
+  if (approvedSkills.length && !selectedSkillIds.length) {
+    warnings.push("No approved skills matched job-description keywords; select skills manually.");
+  }
 
   const { withoutEvidence, unrecognized } = findKeywordsWithoutEvidence(
-    input.requiredText,
-    input.preferredText,
+    required,
+    preferred,
+    description,
     library,
   );
   if (withoutEvidence.length) {
@@ -304,7 +494,14 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     );
     const ranked = approvedBullets
       .map((bullet) =>
-        scoreBullet(bullet, input.requiredText, input.preferredText, library.bulletKeywords, library.keywords),
+        scoreBullet(
+          bullet,
+          required,
+          preferred,
+          description || full,
+          library.bulletKeywords,
+          library.keywords,
+        ),
       )
       .sort((a, b) => b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId));
     const selectedBullets = selectDistinctBullets(ranked, 3);
@@ -316,6 +513,10 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     } else if (selectedBullets.length < 3) {
       gap = `${slot.label} needs 3 distinct approved bullets; found ${selectedBullets.length}.`;
       blockers.push(gap);
+    } else if (ranked[0] && ranked[0].score === 0) {
+      warnings.push(
+        `${slot.label}: no keyword overlap with the job description; bullets were chosen without JD signal.`,
+      );
     }
     return {
       placeholder: slot.placeholder,
@@ -338,6 +539,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     approvedSkills,
     selectedSkillIds,
     employers,
+    jdKeywords,
     keywordsWithoutEvidence: withoutEvidence,
     unrecognizedTerms: unrecognized,
     warnings,
