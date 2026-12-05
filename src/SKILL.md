@@ -374,6 +374,7 @@ Provide:
 - Approved skill selection.
 - Three bullet choices per template role.
 - Missing-evidence and approval warnings.
+- Editorial anti-slop warnings on selected summary/bullets (heuristic review signals only; not authorship scoring). Skills, certifications, contact, and education are not linted.
 - A complete text preview.
 - Explicit save confirmation.
 - A link to the resulting document.

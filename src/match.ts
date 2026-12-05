@@ -10,6 +10,7 @@ import type {
   SummaryRow,
 } from "./library-types.js";
 import { EMPLOYER_PLACEHOLDERS } from "./library-types.js";
+import { lintWritingFields } from "./writing-lint.js";
 
 /** Tokens that must not be treated as interchangeable. */
 const DISTINCT_TECH = [
@@ -277,7 +278,7 @@ export function scoreBullet(
     if (directHits >= 8) break;
   }
 
-  if (/\b(led|owned|architected|mentored|spearheaded)\b/i.test(bullet.existingBullet)) score += 3;
+  if (/\b(led|owned|architected|mentored)\b/i.test(bullet.existingBullet)) score += 3;
   if (/\b(built|implemented|designed|shipped|launched)\b/i.test(bullet.existingBullet)) score += 2;
   if (bullet.metricsOutcomes.trim()) score += 2;
 
@@ -531,6 +532,20 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
 
   const canGenerate = blockers.length === 0 && Boolean(selectedTitle);
 
+  const proseFields: { label: string; text: string }[] = [];
+  if (selectedSummary?.summary) {
+    proseFields.push({ label: "Summary", text: selectedSummary.summary });
+  }
+  for (const employer of employers) {
+    employer.selectedBullets.forEach((bullet, index) => {
+      proseFields.push({
+        label: `${employer.label} bullet ${index + 1}`,
+        text: bullet.existingBullet,
+      });
+    });
+  }
+  warnings.push(...lintWritingFields(proseFields));
+
   return {
     approvedTitles,
     selectedTitle,
@@ -582,6 +597,12 @@ export function validateSelection(
     }
   }
 
+  const proseFields: { label: string; text: string }[] = [];
+  if (selection.summaryId) {
+    const summary = library.summaries.find((row) => row.summaryId === selection.summaryId);
+    if (summary?.summary) proseFields.push({ label: "Summary", text: summary.summary });
+  }
+
   for (const slot of EMPLOYER_PLACEHOLDERS) {
     const ids = selection.bulletsByPlaceholder[slot.placeholder] ?? [];
     if (ids.length !== 3) {
@@ -595,21 +616,27 @@ export function validateSelection(
     const allowedEmployers = findEmployersForAliases(library.employment, slot.employerAliases);
     const allowedIds = new Set(allowedEmployers.map((row) => normalize(row.employerId)));
     const wordings = new Set<string>();
-    for (const id of ids) {
+    ids.forEach((id, index) => {
       const bullet = library.bullets.find((row) => row.bulletId === id);
       if (!bullet || !isApproved(bullet.status)) {
         blockers.push(`Bullet ${id} is not approved.`);
-        continue;
+        return;
       }
       if (allowedIds.size > 0 && !allowedIds.has(normalize(bullet.employerId))) {
         blockers.push(`Bullet ${id} does not belong to ${slot.label}.`);
-        continue;
+        return;
       }
       const wording = normalize(bullet.existingBullet);
       if (wordings.has(wording)) blockers.push(`${slot.label} repeats the same accomplishment wording.`);
       wordings.add(wording);
-    }
+      proseFields.push({
+        label: `${slot.label} bullet ${index + 1}`,
+        text: bullet.existingBullet,
+      });
+    });
   }
+
+  warnings.push(...lintWritingFields(proseFields));
 
   return { blockers, warnings };
 }

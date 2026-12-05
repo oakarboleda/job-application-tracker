@@ -6,9 +6,10 @@
   "description": "Fill application contact fields and track jobs from your browser.",
   "scripts": {
     "generate:config": "node scripts/generate-config.mjs",
+    "generate:anti-slop": "node scripts/generate-anti-slop.mjs",
     "build:scrape": "node scripts/build-scrape.mjs",
-    "build": "npm run generate:config && tsc && npm run build:scrape",
-    "typecheck": "npm run generate:config && tsc --noEmit",
+    "build": "npm run generate:config && npm run generate:anti-slop && tsc && npm run build:scrape",
+    "typecheck": "npm run generate:config && npm run generate:anti-slop && tsc --noEmit",
     "lint": "npm run lint:js && npm run lint:css",
     "lint:js": "npm run generate:config && eslint .",
     "lint:css": "stylelint \"**/*.css\"",
