@@ -225,9 +225,9 @@ export function skillPlaceholderForCategory(category: string): SkillPlaceholder 
   const exact = SKILL_CATEGORY_TO_PLACEHOLDER[key];
   if (exact) return exact;
   if (/\blang/.test(key)) return "{{SKILLS_LANGUAGES}}";
-  if (/front/.test(key)) return "{{SKILLS_FRONTEND}}";
-  if (/back/.test(key)) return "{{SKILLS_BACKEND}}";
-  if (/\bdata|sql|database/.test(key)) return "{{SKILLS_DATA}}";
-  if (/qual|qa|\btest/.test(key)) return "{{SKILLS_QUALITY}}";
+  if (/front|mobile|ui|ux|design/.test(key)) return "{{SKILLS_FRONTEND}}";
+  if (/back|api|server|infrastructure|cloud|devops/.test(key)) return "{{SKILLS_BACKEND}}";
+  if (/\bdata|sql|database|analytics|warehouse/.test(key)) return "{{SKILLS_DATA}}";
+  if (/qual|qa|test|automation|security/.test(key)) return "{{SKILLS_QUALITY}}";
   return "{{SKILLS_FRONTEND}}";
 }

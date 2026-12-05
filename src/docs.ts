@@ -75,7 +75,11 @@ export class HistoryLogError extends Error {
   }
 }
 
-function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Record<SkillPlaceholder, string> {
+function skillsByPlaceholder(
+  library: ContentLibrary,
+  skillIds: string[],
+  keywordsText: string,
+): Record<SkillPlaceholder, string> {
   const selected = library.skills.filter((skill) => skillIds.includes(skill.skillId));
   const buckets: Record<SkillPlaceholder, string[]> = {
     "{{SKILLS_LANGUAGES}}": [],
@@ -87,6 +91,24 @@ function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Recor
 
   for (const skill of selected) {
     buckets[skillPlaceholderForCategory(skill.category)].push(skill.skill);
+  }
+
+  const selectedKeywords = keywordsText
+    .split(",")
+    .map((keyword) => keyword.trim())
+    .filter(Boolean);
+  for (const keyword of selectedKeywords) {
+    const normalized = keyword.toLowerCase();
+    const keywordRow = library.keywords.find((row) => {
+      const primary = row.primaryKeyword.toLowerCase();
+      const alternates = row.alternateTerminology
+        .split(",")
+        .map((term) => term.trim().toLowerCase())
+        .filter(Boolean);
+      return primary === normalized || alternates.includes(normalized);
+    });
+    if (!keywordRow) continue;
+    buckets[skillPlaceholderForCategory(keywordRow.category)].push(keyword);
   }
 
   const result = {} as Record<SkillPlaceholder, string>;
@@ -111,7 +133,7 @@ export function buildReplacements(library: ContentLibrary, selection: ResumeSele
   map.set("{{JOB_TITLE}}", [selection.titleText]);
   map.set("{{PROFESSIONAL_SUMMARY}}", [selection.summaryText || ""]);
 
-  const skills = skillsByPlaceholder(library, selection.skillIds);
+  const skills = skillsByPlaceholder(library, selection.skillIds, selection.keywordsText);
   for (const placeholder of SKILL_PLACEHOLDERS) {
     map.set(placeholder, [skills[placeholder]]);
   }
@@ -120,7 +142,7 @@ export function buildReplacements(library: ContentLibrary, selection: ResumeSele
     map.set(placeholder, [combinedSkills]);
   }
   for (const placeholder of KEYWORD_PLACEHOLDERS) {
-    map.set(placeholder, [selection.keywordsText || ""]);
+    map.set(placeholder, [""]);
   }
 
   for (const slot of EMPLOYER_PLACEHOLDERS) {
@@ -397,24 +419,16 @@ async function readDocumentText(documentId: string): Promise<string> {
   return tabs.map((tab) => extractText(tab.content)).join("\n");
 }
 
-async function applyReplacements(documentId: string, replacements: Map<string, string[]>): Promise<void> {
-  const tabs = await fetchDocumentTabs(documentId);
+export function buildTemplateReplacementRequests(
+  tabs: DocsTabContent[],
+  replacements: Map<string, string[]>,
+): DocsWriteRequest[] {
   const templateText = tabs.map((tab) => extractText(tab.content)).join("\n");
   validateTemplateText(templateText);
 
   const uniformRequests: DocsWriteRequest[] = [];
   const jobs: { startIndex: number; endIndex: number; value: string; tabId?: string }[] = [];
-  let foundSkillPlaceholder = false;
-  let foundKeywordPlaceholder = false;
-  // #region agent log
-  const braceTokens = Array.from(templateText.matchAll(/\{\{[^}]+\}\}/g)).map((match) => match[0]);
-  const skillKeywordWatch = new Set<string>([
-    ...SKILL_PLACEHOLDERS,
-    ...SKILLS_COMBINED_PLACEHOLDERS,
-    ...KEYWORD_PLACEHOLDERS,
-  ]);
-  const rangeProbe: Record<string, { ranges: number; values: string[]; strategy: string }> = {};
-  // #endregion
+  const braceTokens = Array.from(templateText.matchAll(/\{\{[^}]+\}\}/g), (match) => match[0]);
 
   for (const [placeholder, values] of Array.from(replacements.entries())) {
     if (!templateText.includes(placeholder)) {
@@ -429,13 +443,6 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       }
       continue;
     }
-    if (placeholder.startsWith("{{SKILLS") || placeholder === "{{TECHNICAL_SKILLS}}") {
-      foundSkillPlaceholder = true;
-    }
-    if ((KEYWORD_PLACEHOLDERS as readonly string[]).includes(placeholder)) {
-      foundKeywordPlaceholder = true;
-    }
-
     const occurrenceCount = countPlaceholderOccurrences(templateText, placeholder);
     const resolved = resolveReplacementValues(occurrenceCount, values, placeholder);
     const allowNewlines = placeholder.startsWith("{{EXP_");
@@ -452,92 +459,25 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
           replaceText,
         },
       });
-      // #region agent log
-      if (skillKeywordWatch.has(placeholder) || allowNewlines) {
-        rangeProbe[placeholder] = {
-          ranges: occurrenceCount,
-          values: [replaceText.slice(0, 120)],
-          strategy: "replaceAllText",
-        };
-      }
-      // #endregion
       continue;
     }
 
-    let totalRanges = 0;
-    for (const tab of tabs) {
-      const runs = collectTextRuns(tab.content);
-      const ranges = findPlaceholderRanges(runs, placeholder);
-      totalRanges += ranges.length;
-      if (ranges.length === 0) continue;
-      const tabValues = resolveReplacementValues(ranges.length, values, placeholder).map((value) =>
-        sanitizeReplacementText(value, { allowNewlines }),
-      );
-      ranges.forEach((range, index) => {
-        jobs.push({
-          ...range,
-          value: tabValues[index] ?? "",
-          tabId: tab.tabId || undefined,
-        });
-      });
-    }
-    // #region agent log
-    if (skillKeywordWatch.has(placeholder) || allowNewlines) {
-      rangeProbe[placeholder] = {
-        ranges: totalRanges,
-        values: finalValues.map((value) => value.slice(0, 120)),
-        strategy: "indexed",
-      };
-    }
-    // #endregion
-    if (totalRanges === 0 && (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_"))) {
-      throw new Error(`Template is missing required placeholder ${placeholder}.`);
-    }
-  }
-
-  // #region agent log
-  fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-    body: JSON.stringify({
-      sessionId: "6eaaf0",
-      runId: "pre-fix",
-      hypothesisId: "H1_H4_TABS",
-      location: "docs.ts:applyReplacements:probe",
-      message: "template tokens vs skill/keyword range matches",
-      data: {
-        documentId,
-        tabCount: tabs.length,
-        tabIds: tabs.map((tab) => tab.tabId).slice(0, 8),
-        braceTokens: Array.from(new Set(braceTokens)).slice(0, 40),
-        braceTokenCount: braceTokens.length,
-        hasSkillToken: /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText),
-        hasKeywordToken: /\{\{KEYWORDS\}\}|\{\{MATCHED_KEYWORDS\}\}/.test(templateText),
-        foundSkillPlaceholder,
-        foundKeywordPlaceholder,
-        rangeProbe,
-        uniformRequestCount: uniformRequests.length,
-        indexedJobCount: jobs.length,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
-
-  const hasSkillToken = /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText);
-  const hasKeywordToken = /\{\{KEYWORDS\}\}|\{\{MATCHED_KEYWORDS\}\}/.test(templateText);
-  if (hasSkillToken && !foundSkillPlaceholder) {
-    throw new Error(
-      "Template has a skills placeholder, but none matched. Use {{SKILLS}}, {{TECHNICAL_SKILLS}}, or {{SKILLS_LANGUAGES}} / {{SKILLS_FRONTEND}} / {{SKILLS_BACKEND}} / {{SKILLS_DATA}} / {{SKILLS_QUALITY}}.",
+    const ranges = tabs.flatMap((tab) =>
+      findPlaceholderRanges(collectTextRuns(tab.content), placeholder).map((range) => ({
+        ...range,
+        tabId: tab.tabId || undefined,
+      })),
     );
-  }
-  if (hasKeywordToken && !foundKeywordPlaceholder) {
-    throw new Error(
-      "Template has a keywords placeholder, but none matched. Use {{KEYWORDS}} or {{MATCHED_KEYWORDS}}.",
-    );
+    if (ranges.length !== finalValues.length) {
+      throw new Error(`Could not map every occurrence of ${placeholder} to document indices.`);
+    }
+    ranges.forEach((range, index) => {
+      jobs.push({ ...range, value: finalValues[index] ?? "" });
+    });
   }
 
-  const requests = [...uniformRequests, ...buildFormatPreservingReplacementRequests(jobs)];
+  // Indexed edits use the original document offsets. Run them before any text-wide replacements.
+  const requests = [...buildFormatPreservingReplacementRequests(jobs), ...uniformRequests];
 
   if (requests.length === 0) {
     throw new Error(
@@ -547,6 +487,12 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
     );
   }
 
+  return requests;
+}
+
+async function applyReplacements(documentId: string, replacements: Map<string, string[]>): Promise<void> {
+  const requests = buildTemplateReplacementRequests(await fetchDocumentTabs(documentId), replacements);
+
   await googleFetch(RESUME_SCOPES, `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}:batchUpdate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -555,27 +501,6 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
 
   const after = await readDocumentText(documentId);
   const leftover = Array.from(after.matchAll(/\{\{[A-Z0-9_]+\}\}/g)).map((match) => match[0]);
-  // #region agent log
-  fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-    body: JSON.stringify({
-      sessionId: "6eaaf0",
-      runId: "pre-fix",
-      hypothesisId: "H5",
-      location: "docs.ts:applyReplacements:after",
-      message: "post-batchUpdate leftover placeholders and skill snippet",
-      data: {
-        leftover: Array.from(new Set(leftover)),
-        requestCount: requests.length,
-        jobCount: jobs.length,
-        afterHasSkillsWord: /\bTypeScript\b|\bReact\b|\bSKILLS\b|\bKEYWORDS\b/i.test(after),
-        afterSnippet: after.replace(/\s+/g, " ").slice(0, 500),
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   const unsupported = leftover.filter(
     (token) =>
       token === "{{JOB_TITLE}}" ||
@@ -592,7 +517,7 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
 }
 
 export function buildPreviewText(library: ContentLibrary, selection: ResumeSelection): string {
-  const skills = skillsByPlaceholder(library, selection.skillIds);
+  const skills = skillsByPlaceholder(library, selection.skillIds, selection.keywordsText);
   const lines = [
     selection.titleText,
     "",
@@ -662,6 +587,13 @@ export async function generateResumeDocument(options: {
 
   if (!documentId || !documentUrl) {
     try {
+      await fetchDocumentTabs(templateDocId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Unknown Google Docs error.";
+      throw new Error(`Could not read the resume template through the Google Docs API. ${reason}`);
+    }
+
+    try {
       const copied = await copyDocToFolder(templateDocId, selection.destinationFolderId, documentName);
       documentId = copied.id;
       documentUrl = copied.url;
@@ -674,8 +606,49 @@ export async function generateResumeDocument(options: {
     }
 
     try {
-      await applyReplacements(documentId, buildReplacements(library, selection));
+      const replacements = buildReplacements(library, selection);
+      // #region agent log
+      fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+        body: JSON.stringify({
+          sessionId: "6eaaf0",
+          runId: "pre-fix",
+          hypothesisId: "H_BUILD_REPLACEMENTS",
+          location: "docs.ts:generateResumeDocument",
+          message: "replacements built; starting applyReplacements",
+          data: {
+            documentId,
+            templateDocId,
+            placeholderCount: replacements.size,
+            keys: Array.from(replacements.keys()),
+            expSanCount: replacements.get("{{EXP_SAN}}")?.length ?? 0,
+            skillsLanguages: (replacements.get("{{SKILLS_LANGUAGES}}")?.[0] ?? "").slice(0, 80),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      await applyReplacements(documentId, replacements);
     } catch (error) {
+      // #region agent log
+      fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+        body: JSON.stringify({
+          sessionId: "6eaaf0",
+          runId: "pre-fix",
+          hypothesisId: "H_INCOMPLETE",
+          location: "docs.ts:generateResumeDocument:catch",
+          message: "incomplete rename path",
+          data: {
+            documentId,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       try {
         await renameDriveFile(documentId, `INCOMPLETE — ${documentName}`);
       } catch {
