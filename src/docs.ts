@@ -196,19 +196,71 @@ function collectTextRuns(content: unknown[]): TextRunLocation[] {
   return runs;
 }
 
-/** Keep replacements as a single paragraph run so list/table layout does not split. */
-export function sanitizeReplacementText(value: string): string {
-  return value.replace(/\r\n/g, "\n").replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim();
+/** Normalize replacement text. Preserve newlines for multi-bullet EXP blocks. */
+export function sanitizeReplacementText(value: string, options?: { allowNewlines?: boolean }): string {
+  const normalized = value.replace(/\r\n/g, "\n");
+  if (options?.allowNewlines) {
+    return normalized
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+  }
+  return normalized.replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim();
 }
 
 type DocsWriteRequest = {
-  deleteContentRange?: { range: { startIndex: number; endIndex: number } };
-  insertText?: { location: { index: number }; text: string };
+  deleteContentRange?: { range: { startIndex: number; endIndex: number; tabId?: string } };
+  insertText?: { location: { index: number; tabId?: string }; text: string };
   replaceAllText?: {
     containsText: { text: string; matchCase: boolean };
     replaceText: string;
   };
 };
+
+type DocsTabContent = {
+  tabId: string;
+  content: unknown[];
+};
+
+type DocsDocumentPayload = {
+  body?: { content?: unknown[] };
+  tabs?: unknown[];
+};
+
+/** Flatten top-level and nested Docs tabs in UI order. */
+export function flattenDocumentTabs(tabs: unknown[] | undefined): DocsTabContent[] {
+  const out: DocsTabContent[] = [];
+  const visit = (tab: unknown): void => {
+    if (!tab || typeof tab !== "object") return;
+    const typed = tab as {
+      tabProperties?: { tabId?: string };
+      documentTab?: { body?: { content?: unknown[] } };
+      childTabs?: unknown[];
+    };
+    const tabId = typed.tabProperties?.tabId?.trim() ?? "";
+    if (tabId) {
+      out.push({
+        tabId,
+        content: typed.documentTab?.body?.content ?? [],
+      });
+    }
+    for (const child of typed.childTabs ?? []) visit(child);
+  };
+  for (const tab of tabs ?? []) visit(tab);
+  return out;
+}
+
+async function fetchDocumentTabs(documentId: string): Promise<DocsTabContent[]> {
+  const doc = await googleFetch<DocsDocumentPayload>(
+    RESUME_SCOPES,
+    `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}?includeTabsContent=true`,
+  );
+  const tabs = flattenDocumentTabs(doc.tabs);
+  if (tabs.length) return tabs;
+  // Legacy single-body documents (no tabs field).
+  return [{ tabId: "", content: doc.body?.content ?? [] }];
+}
 
 /**
  * Build Docs batchUpdate requests that preserve placeholder text styles.
@@ -217,19 +269,29 @@ type DocsWriteRequest = {
  * delete-then-insert, which inherits style from the wrong neighbor.
  */
 export function buildFormatPreservingReplacementRequests(
-  jobs: ReadonlyArray<{ startIndex: number; endIndex: number; value: string }>,
+  jobs: ReadonlyArray<{ startIndex: number; endIndex: number; value: string; tabId?: string }>,
 ): DocsWriteRequest[] {
   const requests: DocsWriteRequest[] = [];
   const sorted = [...jobs].sort((a, b) => b.startIndex - a.startIndex || b.endIndex - a.endIndex);
   for (const job of sorted) {
     const text = sanitizeReplacementText(job.value);
+    const tabId = job.tabId?.trim() ? job.tabId : undefined;
     if (text) {
       requests.push({
-        insertText: { location: { index: job.endIndex }, text },
+        insertText: {
+          location: { index: job.endIndex, ...(tabId ? { tabId } : {}) },
+          text,
+        },
       });
     }
     requests.push({
-      deleteContentRange: { range: { startIndex: job.startIndex, endIndex: job.endIndex } },
+      deleteContentRange: {
+        range: {
+          startIndex: job.startIndex,
+          endIndex: job.endIndex,
+          ...(tabId ? { tabId } : {}),
+        },
+      },
     });
   }
   return requests;
@@ -273,13 +335,7 @@ export function validateTemplateText(text: string): void {
   }
 }
 
-/** Pure helper for tests: assign distinct values to repeated identical placeholders. */
-export function assignDistinctReplacements(
-  templateText: string,
-  placeholder: string,
-  values: string[],
-): string[] {
-  validateTemplateText(templateText);
+export function countPlaceholderOccurrences(templateText: string, placeholder: string): number {
   let count = 0;
   let index = 0;
   while (true) {
@@ -288,38 +344,66 @@ export function assignDistinctReplacements(
     count += 1;
     index = found + placeholder.length;
   }
-  if (count === 0) return [];
-  if (values.length === 1) return Array.from({ length: count }, () => values[0] ?? "");
-  if (values.length !== count) {
-    throw new Error(
-      `Placeholder ${placeholder} appears ${count} time(s) but ${values.length} replacement(s) were provided.`,
-    );
+  return count;
+}
+
+/**
+ * Map selected values onto placeholder occurrences.
+ * - 1 value → reused for every occurrence
+ * - N values + N occurrences → one distinct value each
+ * - N values + 1 occurrence → join into one multi-line block (current master template)
+ */
+export function resolveReplacementValues(
+  occurrenceCount: number,
+  values: string[],
+  placeholder: string,
+): string[] {
+  if (occurrenceCount <= 0) return [];
+  const cleaned = values.map((value) => value.replace(/\r\n/g, "\n").trim()).filter(Boolean);
+  if (cleaned.length === 0) return Array.from({ length: occurrenceCount }, () => "");
+  if (cleaned.length === 1) {
+    return Array.from({ length: occurrenceCount }, () => cleaned[0] ?? "");
   }
-  if (new Set(values).size !== values.length) {
-    throw new Error(`Replacements for ${placeholder} must be distinct.`);
+  if (occurrenceCount === 1) {
+    return [cleaned.join("\n")];
   }
-  return values;
+  if (occurrenceCount === cleaned.length) {
+    if (new Set(cleaned).size !== cleaned.length) {
+      throw new Error(`Replacements for ${placeholder} must be distinct.`);
+    }
+    return cleaned;
+  }
+  throw new Error(
+    `Placeholder ${placeholder} appears ${occurrenceCount} time(s) but ${cleaned.length} replacement(s) were provided.`,
+  );
+}
+
+/** Pure helper for tests: assign values to repeated identical placeholders. */
+export function assignDistinctReplacements(
+  templateText: string,
+  placeholder: string,
+  values: string[],
+): string[] {
+  validateTemplateText(templateText);
+  return resolveReplacementValues(
+    countPlaceholderOccurrences(templateText, placeholder),
+    values,
+    placeholder,
+  );
 }
 
 async function readDocumentText(documentId: string): Promise<string> {
-  const doc = await googleFetch<{ body?: { content?: unknown[] } }>(
-    RESUME_SCOPES,
-    `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}`,
-  );
-  return extractText(doc.body?.content ?? []);
+  const tabs = await fetchDocumentTabs(documentId);
+  return tabs.map((tab) => extractText(tab.content)).join("\n");
 }
 
 async function applyReplacements(documentId: string, replacements: Map<string, string[]>): Promise<void> {
-  const doc = await googleFetch<{ body?: { content?: unknown[] } }>(
-    RESUME_SCOPES,
-    `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}`,
-  );
-  const content = doc.body?.content ?? [];
-  validateTemplateText(extractText(content));
+  const tabs = await fetchDocumentTabs(documentId);
+  const templateText = tabs.map((tab) => extractText(tab.content)).join("\n");
+  validateTemplateText(templateText);
 
-  const runs = collectTextRuns(content);
-  const templateText = extractText(content);
-  const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
+  const uniformRequests: DocsWriteRequest[] = [];
+  const jobs: { startIndex: number; endIndex: number; value: string; tabId?: string }[] = [];
   let foundSkillPlaceholder = false;
   let foundKeywordPlaceholder = false;
   // #region agent log
@@ -329,19 +413,19 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
     ...SKILLS_COMBINED_PLACEHOLDERS,
     ...KEYWORD_PLACEHOLDERS,
   ]);
-  const rangeProbe: Record<string, { ranges: number; values: string[] }> = {};
+  const rangeProbe: Record<string, { ranges: number; values: string[]; strategy: string }> = {};
   // #endregion
 
   for (const [placeholder, values] of Array.from(replacements.entries())) {
-    const ranges = findPlaceholderRanges(runs, placeholder);
-    // #region agent log
-    if (skillKeywordWatch.has(placeholder)) {
-      rangeProbe[placeholder] = { ranges: ranges.length, values: values.map((value) => value.slice(0, 120)) };
-    }
-    // #endregion
-    if (ranges.length === 0) {
+    if (!templateText.includes(placeholder)) {
       if (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_")) {
-        throw new Error(`Template is missing required placeholder ${placeholder}.`);
+        throw new Error(
+          `Template is missing required placeholder ${placeholder}. Seen tokens: ${Array.from(
+            new Set(braceTokens),
+          )
+            .slice(0, 20)
+            .join(", ") || "(none)"}.`,
+        );
       }
       continue;
     }
@@ -352,17 +436,63 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       foundKeywordPlaceholder = true;
     }
 
-    const finalValues = assignDistinctReplacements(
-      placeholder.repeat(ranges.length),
-      placeholder,
-      values.length === 1 ? values : values,
-    ).map(sanitizeReplacementText);
+    const occurrenceCount = countPlaceholderOccurrences(templateText, placeholder);
+    const resolved = resolveReplacementValues(occurrenceCount, values, placeholder);
+    const allowNewlines = placeholder.startsWith("{{EXP_");
+    const finalValues = resolved.map((value) =>
+      sanitizeReplacementText(value, { allowNewlines }),
+    );
+    // One resolved string (title/summary/skills/keywords, or a single EXP bullet block):
+    // replaceAllText hits every tab and survives split/styled runs.
+    if (finalValues.length <= 1) {
+      const replaceText = finalValues[0] ?? "";
+      uniformRequests.push({
+        replaceAllText: {
+          containsText: { text: placeholder, matchCase: true },
+          replaceText,
+        },
+      });
+      // #region agent log
+      if (skillKeywordWatch.has(placeholder) || allowNewlines) {
+        rangeProbe[placeholder] = {
+          ranges: occurrenceCount,
+          values: [replaceText.slice(0, 120)],
+          strategy: "replaceAllText",
+        };
+      }
+      // #endregion
+      continue;
+    }
 
-    // Always use index-based insert-after + delete so placeholders split across
-    // styled runs still populate (replaceAllText can miss those).
-    ranges.forEach((range, index) => {
-      jobs.push({ ...range, value: finalValues[index] ?? "" });
-    });
+    let totalRanges = 0;
+    for (const tab of tabs) {
+      const runs = collectTextRuns(tab.content);
+      const ranges = findPlaceholderRanges(runs, placeholder);
+      totalRanges += ranges.length;
+      if (ranges.length === 0) continue;
+      const tabValues = resolveReplacementValues(ranges.length, values, placeholder).map((value) =>
+        sanitizeReplacementText(value, { allowNewlines }),
+      );
+      ranges.forEach((range, index) => {
+        jobs.push({
+          ...range,
+          value: tabValues[index] ?? "",
+          tabId: tab.tabId || undefined,
+        });
+      });
+    }
+    // #region agent log
+    if (skillKeywordWatch.has(placeholder) || allowNewlines) {
+      rangeProbe[placeholder] = {
+        ranges: totalRanges,
+        values: finalValues.map((value) => value.slice(0, 120)),
+        strategy: "indexed",
+      };
+    }
+    // #endregion
+    if (totalRanges === 0 && (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_"))) {
+      throw new Error(`Template is missing required placeholder ${placeholder}.`);
+    }
   }
 
   // #region agent log
@@ -372,11 +502,13 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
     body: JSON.stringify({
       sessionId: "6eaaf0",
       runId: "pre-fix",
-      hypothesisId: "H1_H4",
+      hypothesisId: "H1_H4_TABS",
       location: "docs.ts:applyReplacements:probe",
       message: "template tokens vs skill/keyword range matches",
       data: {
         documentId,
+        tabCount: tabs.length,
+        tabIds: tabs.map((tab) => tab.tabId).slice(0, 8),
         braceTokens: Array.from(new Set(braceTokens)).slice(0, 40),
         braceTokenCount: braceTokens.length,
         hasSkillToken: /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText),
@@ -384,15 +516,8 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
         foundSkillPlaceholder,
         foundKeywordPlaceholder,
         rangeProbe,
-        skillKeywordJobs: jobs
-          .filter((job) => /skill|keyword|typescript|react/i.test(job.value) || job.value === "")
-          .slice(0, 20)
-          .map((job) => ({
-            startIndex: job.startIndex,
-            endIndex: job.endIndex,
-            valuePreview: job.value.slice(0, 80),
-            valueLen: job.value.length,
-          })),
+        uniformRequestCount: uniformRequests.length,
+        indexedJobCount: jobs.length,
       },
       timestamp: Date.now(),
     }),
@@ -412,10 +537,14 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
     );
   }
 
-  const requests = buildFormatPreservingReplacementRequests(jobs);
+  const requests = [...uniformRequests, ...buildFormatPreservingReplacementRequests(jobs)];
 
   if (requests.length === 0) {
-    throw new Error("No template placeholders were replaced.");
+    throw new Error(
+      `No template placeholders were replaced. Seen tokens: ${Array.from(new Set(braceTokens))
+        .slice(0, 20)
+        .join(", ") || "(none)"}.`,
+    );
   }
 
   await googleFetch(RESUME_SCOPES, `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}:batchUpdate`, {

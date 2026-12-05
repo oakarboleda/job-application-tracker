@@ -4,10 +4,35 @@ import {
   assignDistinctReplacements,
   buildFormatPreservingReplacementRequests,
   buildReplacements,
+  flattenDocumentTabs,
   sanitizeReplacementText,
   validateTemplateText,
 } from "./docs.js";
 import type { ContentLibrary } from "./library-types.js";
+
+test("flattenDocumentTabs walks nested child tabs", () => {
+  const tabs = flattenDocumentTabs([
+    {
+      tabProperties: { tabId: "t0" },
+      documentTab: { body: { content: [{ paragraph: { elements: [] } }] } },
+      childTabs: [
+        {
+          tabProperties: { tabId: "t0.1" },
+          documentTab: { body: { content: [] } },
+          childTabs: [],
+        },
+      ],
+    },
+    {
+      tabProperties: { tabId: "t1" },
+      documentTab: { body: { content: [] } },
+    },
+  ]);
+  assert.deepEqual(
+    tabs.map((tab) => tab.tabId),
+    ["t0", "t0.1", "t1"],
+  );
+});
 
 test("rejects ambiguous EXP_SCT placeholder", () => {
   assert.throws(() => validateTemplateText("Experience {{EXP_SCT}} more"), /ambiguous placeholder/);
@@ -21,6 +46,15 @@ test("assigns distinct replacements for repeated placeholders", () => {
     "Bullet three",
   ]);
   assert.deepEqual(values, ["Bullet one", "Bullet two", "Bullet three"]);
+});
+
+test("joins multiple bullets into one placeholder when the template has a single EXP token", () => {
+  const values = assignDistinctReplacements("Lead\n{{EXP_SAN}}\nMore", "{{EXP_SAN}}", [
+    "Bullet one",
+    "Bullet two",
+    "Bullet three",
+  ]);
+  assert.deepEqual(values, ["Bullet one\nBullet two\nBullet three"]);
 });
 
 test("rejects non-distinct replacements for repeated placeholders", () => {
