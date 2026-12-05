@@ -9,11 +9,9 @@ import { ensureResumeAuth } from "./drive.js";
 import { openDrivePicker } from "./drive-picker.js";
 import { EMPLOYER_PLACEHOLDERS, type ContentLibrary } from "./library-types.js";
 import { buildMatch, validateSelection, type MatchResult } from "./match.js";
-import { extractJobPage } from "./page.js";
-import { capturedJobFromExtract } from "./scrape.js";
 import { assertResumeSettings, loadResumeSettings } from "./settings.js";
 import { existingVersionLabels, loadContentLibrary } from "./sheets.js";
-import type { JobRecord, ResumePrepPayload } from "./types.js";
+import type { CapturedJob, JobRecord, ResumePrepPayload } from "./types.js";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -298,12 +296,21 @@ async function init(): Promise<void> {
         if (!matched?.id || !/^https?:/.test(matched.url ?? "")) {
           throw new Error("Open the job posting in a browser tab, then scrape again.");
         }
+        await chrome.scripting.executeScript({
+          target: { tabId: matched.id },
+          files: ["dist/job-scrape-inject.js"],
+        });
         const [result] = await chrome.scripting.executeScript({
           target: { tabId: matched.id },
-          func: extractJobPage,
+          func: () => {
+            const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
+              .__jatScrapeJobPage;
+            if (typeof scrape !== "function") return null;
+            return scrape();
+          },
         });
-        if (!result?.result) throw new Error("No content returned from the job page.");
-        const captured = capturedJobFromExtract(result.result);
+        const captured = result?.result;
+        if (!captured) throw new Error("No content returned from the job page.");
         requiredInput.value = captured.requiredQualifications || captured.jobDescription;
         preferredInput.value = captured.preferredQualifications;
         payload = {

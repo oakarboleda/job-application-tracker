@@ -13,5 +13,6 @@
     "skipLibCheck": true,
     "types": ["chrome", "node"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/job-scrape-inject.ts", "src/scrape-page.ts"]
 }
