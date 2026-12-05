@@ -331,13 +331,14 @@ export function selectDistinctBullets(ranked: RankedBullet[], count: number): Bu
   return selected.map((row) => row.bullet);
 }
 
-function findEmployersForAliases(employment: EmploymentRow[], aliases: readonly string[]): EmploymentRow[] {
+/** Match template slots to employment rows by exact employer ID only.
+ * Short codes like ST/IT must not substring-match company names ("Straight", "United"). */
+export function findEmployersForAliases(
+  employment: EmploymentRow[],
+  aliases: readonly string[],
+): EmploymentRow[] {
   const aliasSet = new Set(aliases.map(normalize));
-  return employment.filter((row) => {
-    const id = normalize(row.employerId);
-    const company = normalize(row.company);
-    return aliasSet.has(id) || [...aliasSet].some((alias) => company.includes(alias) || id.includes(alias));
-  });
+  return employment.filter((row) => aliasSet.has(normalize(row.employerId)));
 }
 
 function scoreTextAgainstJd(text: string, required: string, preferred: string, full: string, keywords: KeywordRow[]): number {
@@ -429,7 +430,9 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     );
   }
   if (approvedTitles.length === 0) {
-    blockers.push("No approved job titles are available.");
+    blockers.push(
+      `No approved job titles are available (${library.jobTitles.length} in library). Set Approved to Yes or Approved, then reload.`,
+    );
   }
 
   const approvedSummaries = library.summaries.filter((row) => isApproved(row.status));
@@ -486,10 +489,18 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     }
   }
 
+  const approvedBulletTotal = library.bullets.filter((bullet) => isApproved(bullet.status)).length;
+  if (library.bullets.length > 0 && approvedBulletTotal === 0) {
+    warnings.push(
+      `0 of ${library.bullets.length} bullets are approved. Source-supported / Review rows stay blocked until Status is Yes or Approved.`,
+    );
+  }
+
   const employers: EmployerSelection[] = EMPLOYER_PLACEHOLDERS.map((slot) => {
     const employersForSlot = findEmployersForAliases(library.employment, slot.employerAliases);
     const employerIds = employersForSlot.map((row) => row.employerId);
     const idSet = new Set(employerIds.map(normalize));
+    const slotBulletTotal = library.bullets.filter((bullet) => idSet.has(normalize(bullet.employerId))).length;
     const approvedBullets = library.bullets.filter(
       (bullet) => isApproved(bullet.status) && idSet.has(normalize(bullet.employerId)),
     );
@@ -512,7 +523,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
       warnings.push(gap);
       blockers.push(`${slot.label} needs 3 distinct approved bullets; found 0.`);
     } else if (selectedBullets.length < 3) {
-      gap = `${slot.label} needs 3 distinct approved bullets; found ${selectedBullets.length}.`;
+      gap = `${slot.label} needs 3 distinct approved bullets; found ${selectedBullets.length} approved of ${slotBulletTotal} total. Set Status to Yes or Approved.`;
       blockers.push(gap);
     } else if (ranked[0] && ranked[0].score === 0) {
       warnings.push(
