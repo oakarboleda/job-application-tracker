@@ -1,6 +1,6 @@
 {
   "name": "job-application-tracker",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "description": "Fill application contact fields and track jobs from your browser.",
