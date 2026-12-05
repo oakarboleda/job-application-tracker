@@ -118,7 +118,9 @@ function tokenize(text: string): string[] {
 }
 
 function significantTokens(text: string): string[] {
-  return [...new Set(tokenize(text).filter((token) => token.length >= 3 && !STOPWORDS.has(token)))];
+  return Array.from(
+    new Set(tokenize(text).filter((token) => token.length >= 3 && !STOPWORDS.has(token))),
+  );
 }
 
 function tokenSet(text: string): Set<string> {
@@ -127,11 +129,11 @@ function tokenSet(text: string): Set<string> {
 
 /** Jaccard similarity on significant-token sets (0..1). */
 export function jaccardSimilarity(a: Iterable<string>, b: Iterable<string>): number {
-  const left = new Set([...a].map(normalize).filter(Boolean));
-  const right = new Set([...b].map(normalize).filter(Boolean));
+  const left = new Set(Array.from(a, (token) => normalize(token)).filter(Boolean));
+  const right = new Set(Array.from(b, (token) => normalize(token)).filter(Boolean));
   if (!left.size || !right.size) return 0;
   let intersection = 0;
-  for (const token of left) {
+  for (const token of Array.from(left)) {
     if (right.has(token)) intersection += 1;
   }
   return intersection / (left.size + right.size - intersection);
@@ -206,7 +208,7 @@ export function scoreTextAgainstIndex(text: string, index: JdTermIndex): {
   let score = 0;
   const seen = new Set<string>();
 
-  for (const [term, weight] of index.weights) {
+  for (const [term, weight] of Array.from(index.weights.entries())) {
     if (!termMatches(text, term)) continue;
     const key = normalize(term);
     if (seen.has(key)) continue;
@@ -248,11 +250,11 @@ export function selectSkillsByRelevance(
     const prev = bestByCategory.get(category);
     if (!prev || row.score > prev.score) bestByCategory.set(category, row);
   }
-  for (const row of bestByCategory.values()) {
+  for (const row of Array.from(bestByCategory.values())) {
     if (row.score >= categoryFloor) selected.set(row.skill.skillId, row);
   }
 
-  return [...selected.values()]
+  return Array.from(selected.values())
     .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId))
     .map((row) => row.skill.skillId);
 }
@@ -289,7 +291,7 @@ export function termMatches(haystack: string, needle: string): boolean {
     return h.includes("react native");
   }
   if (n === "react") {
-    const withoutNative = h.replaceAll("react native", " ");
+    const withoutNative = h.split("react native").join(" ");
     return /(?:^|[^a-z0-9])react(?:[^a-z0-9]|$)/.test(withoutNative);
   }
 
@@ -399,7 +401,7 @@ export function scoreBullet(
   }
   if (bullet.metricsOutcomes.trim()) score += 3;
   // Required-coverage density: reward bullets that hit a larger share of required signals.
-  const requiredTerms = [...termIndex.weights.keys()].filter((term) =>
+  const requiredTerms = Array.from(termIndex.weights.keys()).filter((term) =>
     termMatches(requiredText, term),
   );
   if (requiredTerms.length) {
@@ -583,7 +585,7 @@ export function findKeywordsWithoutEvidence(
   for (const token of significantTokens(jd)) {
     if (token.length < 4) continue;
     let found = false;
-    for (const term of bankTerms) {
+    for (const term of Array.from(bankTerms)) {
       if (termMatches(term, token) || termMatches(token, term)) {
         found = true;
         break;
@@ -592,7 +594,7 @@ export function findKeywordsWithoutEvidence(
     if (!found && !unrecognized.includes(token)) unrecognized.push(token);
   }
 
-  return { withoutEvidence: [...new Set(withoutEvidence)], unrecognized };
+  return { withoutEvidence: Array.from(new Set(withoutEvidence)), unrecognized };
 }
 
 export function buildMatch(library: ContentLibrary, input: MatchInput): MatchResult {

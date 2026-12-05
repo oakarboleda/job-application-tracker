@@ -83,16 +83,16 @@ function currentSelection(): ResumeSelection {
 
   const titleId = titleSelect.value || undefined;
   const summaryId = summarySelect.value || undefined;
-  const skillIds = [...skillsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")].map(
-    (input) => input.value,
-  );
+  const skillIds = Array.from(
+    skillsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
+  ).map((input) => input.value);
   const bulletsByPlaceholder: Record<string, string[]> = {};
   const bulletIdsByPlaceholder: Record<string, string[]> = {};
 
   for (const slot of EMPLOYER_PLACEHOLDERS) {
-    const selects = [
-      ...employersEl.querySelectorAll<HTMLSelectElement>(`select[data-placeholder="${slot.placeholder}"]`),
-    ];
+    const selects = Array.from(
+      employersEl.querySelectorAll<HTMLSelectElement>(`select[data-placeholder="${slot.placeholder}"]`),
+    );
     const ids = selects.map((select) => select.value).filter(Boolean);
     bulletIdsByPlaceholder[slot.placeholder] = ids;
     bulletsByPlaceholder[slot.placeholder] = ids.map((id) => {
@@ -180,12 +180,13 @@ function renderMatch(): void {
 
   skillsEl.replaceChildren();
   const currentMatch = match;
+  const skillScores = currentMatch.skillScores ?? {};
   const selectedSkillSet = new Set(currentMatch.selectedSkillIds);
   const skillRows = [...library.skills].sort((a, b) => {
     const aSelected = selectedSkillSet.has(a.skillId) ? 1 : 0;
     const bSelected = selectedSkillSet.has(b.skillId) ? 1 : 0;
-    const aScore = currentMatch.skillScores[a.skillId] ?? 0;
-    const bScore = currentMatch.skillScores[b.skillId] ?? 0;
+    const aScore = skillScores[a.skillId] ?? 0;
+    const bScore = skillScores[b.skillId] ?? 0;
     const aOk = isApproved(a.verified) ? 1 : 0;
     const bOk = isApproved(b.verified) ? 1 : 0;
     return bSelected - aSelected || bScore - aScore || bOk - aOk || a.skill.localeCompare(b.skill);
@@ -197,7 +198,7 @@ function renderMatch(): void {
     input.value = skill.skillId;
     const matched = selectedSkillSet.has(skill.skillId);
     input.checked = matched;
-    const score = currentMatch.skillScores[skill.skillId];
+    const score = skillScores[skill.skillId];
     const scoreNote =
       typeof score === "number" && score > 0 ? ` · score ${score.toFixed(1)}` : "";
     const matchedNote = matched ? " · auto-selected" : "";
@@ -211,7 +212,7 @@ function renderMatch(): void {
   }
 
   employersEl.replaceChildren();
-  for (const employer of match.employers) {
+  for (const employer of currentMatch.employers) {
     const fieldset = document.createElement("fieldset");
     const legend = document.createElement("legend");
     legend.textContent = employer.label;
