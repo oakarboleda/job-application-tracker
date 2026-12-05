@@ -318,9 +318,23 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
   const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
   let foundSkillPlaceholder = false;
   let foundKeywordPlaceholder = false;
+  // #region agent log
+  const braceTokens = Array.from(templateText.matchAll(/\{\{[^}]+\}\}/g)).map((match) => match[0]);
+  const skillKeywordWatch = new Set<string>([
+    ...SKILL_PLACEHOLDERS,
+    ...SKILLS_COMBINED_PLACEHOLDERS,
+    ...KEYWORD_PLACEHOLDERS,
+  ]);
+  const rangeProbe: Record<string, { ranges: number; values: string[] }> = {};
+  // #endregion
 
   for (const [placeholder, values] of Array.from(replacements.entries())) {
     const ranges = findPlaceholderRanges(runs, placeholder);
+    // #region agent log
+    if (skillKeywordWatch.has(placeholder)) {
+      rangeProbe[placeholder] = { ranges: ranges.length, values: values.map((value) => value.slice(0, 120)) };
+    }
+    // #endregion
     if (ranges.length === 0) {
       if (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_")) {
         throw new Error(`Template is missing required placeholder ${placeholder}.`);
@@ -346,6 +360,40 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       jobs.push({ ...range, value: finalValues[index] ?? "" });
     });
   }
+
+  // #region agent log
+  fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+    body: JSON.stringify({
+      sessionId: "6eaaf0",
+      runId: "pre-fix",
+      hypothesisId: "H1_H4",
+      location: "docs.ts:applyReplacements:probe",
+      message: "template tokens vs skill/keyword range matches",
+      data: {
+        documentId,
+        braceTokens: Array.from(new Set(braceTokens)).slice(0, 40),
+        braceTokenCount: braceTokens.length,
+        hasSkillToken: /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText),
+        hasKeywordToken: /\{\{KEYWORDS\}\}|\{\{MATCHED_KEYWORDS\}\}/.test(templateText),
+        foundSkillPlaceholder,
+        foundKeywordPlaceholder,
+        rangeProbe,
+        skillKeywordJobs: jobs
+          .filter((job) => /skill|keyword|typescript|react/i.test(job.value) || job.value === "")
+          .slice(0, 20)
+          .map((job) => ({
+            startIndex: job.startIndex,
+            endIndex: job.endIndex,
+            valuePreview: job.value.slice(0, 80),
+            valueLen: job.value.length,
+          })),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
 
   const hasSkillToken = /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText);
   const hasKeywordToken = /\{\{KEYWORDS\}\}|\{\{MATCHED_KEYWORDS\}\}/.test(templateText);
@@ -374,6 +422,27 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
 
   const after = await readDocumentText(documentId);
   const leftover = Array.from(after.matchAll(/\{\{[A-Z0-9_]+\}\}/g)).map((match) => match[0]);
+  // #region agent log
+  fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+    body: JSON.stringify({
+      sessionId: "6eaaf0",
+      runId: "pre-fix",
+      hypothesisId: "H5",
+      location: "docs.ts:applyReplacements:after",
+      message: "post-batchUpdate leftover placeholders and skill snippet",
+      data: {
+        leftover: Array.from(new Set(leftover)),
+        requestCount: requests.length,
+        jobCount: jobs.length,
+        afterHasSkillsWord: /\bTypeScript\b|\bReact\b|\bSKILLS\b|\bKEYWORDS\b/i.test(after),
+        afterSnippet: after.replace(/\s+/g, " ").slice(0, 500),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   const unsupported = leftover.filter(
     (token) =>
       token === "{{JOB_TITLE}}" ||

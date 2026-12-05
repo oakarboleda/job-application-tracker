@@ -260,6 +260,28 @@ test("matchedApprovedKeywords only includes approved bank terms present in the J
   assert.ok(result.jdKeywords.some((keyword) => /graphql/i.test(keyword)));
 });
 
+test("keywords matching the JD with approved evidence are auto-selected", () => {
+  const library = sampleLibrary();
+  library.keywords.push({
+    id: "k3",
+    primaryKeyword: "GraphQL",
+    alternateTerminology: "",
+    category: "backend",
+    status: "Approved",
+    source: "",
+  });
+  const result = buildMatch(library, {
+    requiredText: "React and GraphQL required",
+    preferredText: "",
+    jobDescription: "Looking for React and GraphQL experience.",
+    advertisedTitle: "Senior Software Engineer",
+  });
+  assert.ok(result.keywordCandidates.some((row) => row.label === "React" && row.hasEvidence));
+  assert.ok(result.keywordCandidates.some((row) => row.label === "GraphQL" && !row.hasEvidence));
+  assert.ok(result.selectedKeywordIds.includes("k1"));
+  assert.ok(!result.selectedKeywordIds.includes("k3"));
+});
+
 test("skills whose names appear on the scraped page are pre-selected", () => {
   const library = sampleLibrary();
   library.skills.push({

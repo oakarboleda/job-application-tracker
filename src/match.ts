@@ -89,6 +89,15 @@ export interface EmployerSelection {
   gap: string | undefined;
 }
 
+export interface KeywordCandidate {
+  keywordId: string;
+  label: string;
+  /** Appears in the scraped job description / qualifications. */
+  inJd: boolean;
+  /** Supported by an approved bullet or approved skill in the library. */
+  hasEvidence: boolean;
+}
+
 export interface MatchResult {
   approvedTitles: JobTitleRow[];
   selectedTitle: JobTitleRow | undefined;
@@ -102,6 +111,10 @@ export interface MatchResult {
   jdKeywords: string[];
   /** Keyword-bank rows that are approved and appear in the job description. */
   matchedApprovedKeywords: string[];
+  /** JD-matched keyword-bank rows the user can include on the resume. */
+  keywordCandidates: KeywordCandidate[];
+  /** Auto-selected: in the JD and backed by approved historical evidence. */
+  selectedKeywordIds: string[];
   keywordsWithoutEvidence: string[];
   unrecognizedTerms: string[];
   warnings: string[];
@@ -270,7 +283,9 @@ function expandKeywordTerms(keyword: KeywordRow): string[] {
 function keywordUsableForMatching(keyword: KeywordRow): boolean {
   const status = normalize(keyword.status);
   if (!status) return true;
-  if (["not approved", "rejected", "do not use", "blocked"].includes(status)) return false;
+  if (["not approved", "rejected", "do not use", "blocked", "denied", "false"].includes(status)) {
+    return false;
+  }
   return true;
 }
 
@@ -590,6 +605,50 @@ export function skillAppearsInJd(
   return false;
 }
 
+function keywordHasApprovedEvidence(keyword: KeywordRow, library: ContentLibrary): boolean {
+  const terms = expandKeywordTerms(keyword);
+  if (!terms.length) return false;
+  const hasApprovedBullet = library.bullets.some((bullet) => {
+    if (!isApproved(bullet.status)) return false;
+    const text = bulletKeywordText(bullet, library.bulletKeywords, library.keywords);
+    return terms.some((term) => termMatches(text, term));
+  });
+  if (hasApprovedBullet) return true;
+  return library.skills.some(
+    (skill) =>
+      isApproved(skill.verified) && terms.some((term) => termMatches(skill.skill, term)),
+  );
+}
+
+/** JD-matched keyword-bank rows, marked when approved historical evidence exists. */
+export function rankKeywordCandidates(
+  jdCorpus: string,
+  library: ContentLibrary,
+): KeywordCandidate[] {
+  const candidates: KeywordCandidate[] = [];
+  const seen = new Set<string>();
+  for (const keyword of library.keywords) {
+    if (!keywordUsableForMatching(keyword)) continue;
+    const terms = expandKeywordTerms(keyword);
+    const inJd = terms.some((term) => termMatches(jdCorpus, term));
+    if (!inJd) continue;
+    const label = keyword.primaryKeyword || terms[0] || keyword.id;
+    const key = normalize(label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({
+      keywordId: keyword.id,
+      label,
+      inJd: true,
+      hasEvidence: keywordHasApprovedEvidence(keyword, library),
+    });
+  }
+  return candidates.sort(
+    (a, b) =>
+      Number(b.hasEvidence) - Number(a.hasEvidence) || a.label.localeCompare(b.label),
+  );
+}
+
 export function findKeywordsWithoutEvidence(
   requiredText: string,
   preferredText: string,
@@ -605,14 +664,7 @@ export function findKeywordsWithoutEvidence(
     for (const term of expandKeywordTerms(keyword)) {
       bankTerms.add(term);
       if (!termMatches(jd, term)) continue;
-      const hasApprovedBullet = library.bullets.some((bullet) => {
-        if (!isApproved(bullet.status)) return false;
-        return termMatches(bulletKeywordText(bullet, library.bulletKeywords, library.keywords), term);
-      });
-      const hasApprovedSkill = library.skills.some(
-        (skill) => isApproved(skill.verified) && termMatches(skill.skill, term),
-      );
-      if (!hasApprovedBullet && !hasApprovedSkill) {
+      if (!keywordHasApprovedEvidence(keyword, library)) {
         withoutEvidence.push(keyword.primaryKeyword || term);
       }
     }
@@ -642,11 +694,27 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   const jdCorpus = full || required;
   const jdKeywords = extractJdKeywords(jdCorpus, library.keywords);
   const matchedApprovedKeywords = extractMatchedApprovedKeywords(jdCorpus, library.keywords);
+  const keywordCandidates = rankKeywordCandidates(jdCorpus, library);
+  const selectedKeywordIds = keywordCandidates
+    .filter((row) => row.hasEvidence)
+    .map((row) => row.keywordId);
 
   if (!full.trim()) {
     warnings.push("No job description or qualifications text provided. Matching cannot rank bullets by keywords.");
   } else if (jdKeywords.length) {
     warnings.push(`Job-description keywords considered: ${jdKeywords.slice(0, 15).join(", ")}${jdKeywords.length > 15 ? "…" : ""}.`);
+  }
+  if (selectedKeywordIds.length) {
+    const labels = keywordCandidates
+      .filter((row) => selectedKeywordIds.includes(row.keywordId))
+      .map((row) => row.label);
+    warnings.push(
+      `Auto-selected ${labels.length} keyword${labels.length === 1 ? "" : "s"} that match the posting and have approved historical evidence: ${labels.slice(0, 12).join(", ")}${labels.length > 12 ? "…" : ""}. You can check additional keywords below.`,
+    );
+  } else if (keywordCandidates.length) {
+    warnings.push(
+      "Keywords matched the posting but lack approved bullet/skill evidence. Select any you can support, or leave them unchecked.",
+    );
   }
 
   const approvedTitles = library.jobTitles.filter((row) => isApproved(row.approved));
@@ -823,6 +891,8 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     employers,
     jdKeywords,
     matchedApprovedKeywords,
+    keywordCandidates,
+    selectedKeywordIds,
     keywordsWithoutEvidence: withoutEvidence,
     unrecognizedTerms: unrecognized,
     warnings,
