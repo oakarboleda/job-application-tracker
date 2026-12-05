@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   buildJdTermIndex,
   buildMatch,
+  ensureBaselineSkillIds,
   findEmployersForAliases,
   jaccardSimilarity,
   keywordsConflict,
@@ -11,7 +12,7 @@ import {
   termMatches,
   validateSelection,
 } from "./match.js";
-import type { ContentLibrary } from "./library-types.js";
+import type { ContentLibrary, SkillRow } from "./library-types.js";
 
 test("Java does not match JavaScript", () => {
   assert.equal(termMatches("Built JavaScript services", "java"), false);
@@ -395,6 +396,50 @@ test("relevance math ranks required hits above weak description noise", () => {
   assert.ok(selected.includes("a"));
   assert.ok(selected.includes("c"));
   assert.ok(!selected.includes("b"));
+});
+
+test("ensureBaselineSkillIds keeps approved skills that match the core baseline list", () => {
+  const skills: SkillRow[] = [
+    {
+      skillId: "lang1",
+      skill: "TypeScript",
+      category: "Core Languages",
+      lastUsed: "",
+      verified: "Yes",
+      source: "",
+      reviewNotes: "",
+    },
+    {
+      skillId: "fe1",
+      skill: "React",
+      category: "Frontend & Design Systems",
+      lastUsed: "",
+      verified: "Yes",
+      source: "",
+      reviewNotes: "",
+    },
+    {
+      skillId: "fe-extra",
+      skill: "Svelte",
+      category: "Frontend",
+      lastUsed: "",
+      verified: "Yes",
+      source: "",
+      reviewNotes: "",
+    },
+    {
+      skillId: "be1",
+      skill: "Node",
+      category: "Backend",
+      lastUsed: "",
+      verified: "Yes",
+      source: "",
+      reviewNotes: "",
+    },
+  ];
+  // Only baseline-named Languages/Frontend skills are forced in (not every frontend row).
+  assert.deepEqual(ensureBaselineSkillIds([], skills), ["lang1", "fe1"]);
+  assert.deepEqual(ensureBaselineSkillIds(["be1"], skills), ["be1", "lang1", "fe1"]);
 });
 
 test("employer isolation keeps UHG bullets off SAN slots", () => {
