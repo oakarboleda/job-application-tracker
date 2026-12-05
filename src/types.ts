@@ -24,12 +24,23 @@ export type JobField =
   | "requiredQualifications"
   | "preferredQualifications"
   | "jobDescription"
-  | "resumeVersion";
+  | "resumeVersion"
+  | "resumeUrl";
 
 export type JobEntry = Record<JobField, string>;
 
 export interface JobRecord extends JobEntry {
   id: string;
+}
+
+export interface ResumePrepPayload {
+  jobId: string;
+  company: string;
+  role: string;
+  url: string;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  jobDescription: string;
 }
 
 export interface CapturedJob {

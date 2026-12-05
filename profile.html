@@ -2,7 +2,10 @@
 <html lang="en">
 <head><meta charset="utf-8"><title>Applicant profile</title><link rel="stylesheet" href="style.css"></head>
 <body class="profile">
-<h1>Applicant profile</h1>
+<header>
+  <h1>Applicant profile</h1>
+  <button id="back" type="button">Back</button>
+</header>
 <p>Save the contact details you want Chrome to fill on application pages.</p>
 <form id="profile">
   <div class="grid">
@@ -21,6 +24,72 @@
   <button class="primary" type="submit">Save profile</button>
   <p id="message" role="status"></p>
 </form>
+
+<section class="settings" aria-labelledby="resume-settings-heading">
+  <h2 id="resume-settings-heading">Resume library settings</h2>
+  <p>Sign in with Google, then pick files and folders from Drive. Choices stay in this browser only.</p>
+  <div class="actions">
+    <button id="connect-drive" class="primary" type="button">Connect Google Drive</button>
+    <button id="disconnect-drive" type="button">Sign out of Google</button>
+  </div>
+  <p id="drive-auth-status" role="status"></p>
+  <form id="resume-settings">
+    <div class="picker-row">
+      <div>
+        <span class="picker-label">Content library spreadsheet</span>
+        <p id="spreadsheet-label" class="picker-value">Not selected</p>
+        <input type="hidden" name="spreadsheetId">
+        <input type="hidden" name="spreadsheetName">
+      </div>
+      <button type="button" data-pick="spreadsheet">Choose from Drive</button>
+    </div>
+    <div class="picker-row">
+      <div>
+        <span class="picker-label">Master Docs template</span>
+        <p id="template-label" class="picker-value">Not selected</p>
+        <input type="hidden" name="templateDocId">
+        <input type="hidden" name="templateDocName">
+      </div>
+      <button type="button" data-pick="template">Choose from Drive</button>
+    </div>
+    <div class="picker-row">
+      <div>
+        <span class="picker-label">Default generated-resumes folder</span>
+        <p id="output-folder-label" class="picker-value">Not selected</p>
+        <input type="hidden" name="defaultOutputFolderId">
+        <input type="hidden" name="defaultOutputFolderName">
+      </div>
+      <button type="button" data-pick="output-folder">Choose from Drive</button>
+    </div>
+    <div class="picker-row">
+      <div>
+        <span class="picker-label">Optional source folder</span>
+        <p id="source-folder-label" class="picker-value">Not selected</p>
+        <input type="hidden" name="sourceFolderId">
+        <input type="hidden" name="sourceFolderName">
+      </div>
+      <div class="actions">
+        <button type="button" data-pick="source-folder">Choose from Drive</button>
+        <button type="button" id="clear-source-folder">Clear</button>
+      </div>
+    </div>
+    <button class="primary" type="submit">Save resume settings</button>
+    <p id="resume-settings-message" role="status"></p>
+  </form>
+</section>
+
+<dialog id="drive-picker" aria-labelledby="drive-picker-heading">
+  <h2 id="drive-picker-heading">Choose from Google Drive</h2>
+  <p id="drive-picker-path" class="picker-path"></p>
+  <p id="drive-picker-status" role="status"></p>
+  <ul id="drive-picker-list" class="drive-list"></ul>
+  <form method="dialog" class="actions">
+    <button id="drive-picker-up" type="button">Back</button>
+    <button id="drive-picker-use-folder" type="button" hidden>Use this folder</button>
+    <button type="submit">Cancel</button>
+  </form>
+</dialog>
+
 <script type="module" src="dist/profile.js"></script>
 </body>
 </html>
