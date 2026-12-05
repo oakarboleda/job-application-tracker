@@ -138,15 +138,37 @@ export const SKILL_PLACEHOLDERS = [
 
 export type SkillPlaceholder = (typeof SKILL_PLACEHOLDERS)[number];
 
+/** Combined / alternate placeholders accepted in the Docs template. */
+export const SKILLS_COMBINED_PLACEHOLDERS = ["{{SKILLS}}", "{{TECHNICAL_SKILLS}}"] as const;
+export const KEYWORD_PLACEHOLDERS = ["{{KEYWORDS}}", "{{MATCHED_KEYWORDS}}"] as const;
+
 export const SKILL_CATEGORY_TO_PLACEHOLDER: Record<string, SkillPlaceholder> = {
   languages: "{{SKILLS_LANGUAGES}}",
   language: "{{SKILLS_LANGUAGES}}",
   frontend: "{{SKILLS_FRONTEND}}",
   "front-end": "{{SKILLS_FRONTEND}}",
+  "front end": "{{SKILLS_FRONTEND}}",
   backend: "{{SKILLS_BACKEND}}",
   "back-end": "{{SKILLS_BACKEND}}",
+  "back end": "{{SKILLS_BACKEND}}",
   data: "{{SKILLS_DATA}}",
+  database: "{{SKILLS_DATA}}",
+  databases: "{{SKILLS_DATA}}",
   quality: "{{SKILLS_QUALITY}}",
   qa: "{{SKILLS_QUALITY}}",
   testing: "{{SKILLS_QUALITY}}",
+  test: "{{SKILLS_QUALITY}}",
 };
+
+/** Map a sheet skill category to a template skills placeholder. */
+export function skillPlaceholderForCategory(category: string): SkillPlaceholder {
+  const key = category.trim().toLowerCase();
+  const exact = SKILL_CATEGORY_TO_PLACEHOLDER[key];
+  if (exact) return exact;
+  if (/\blang/.test(key)) return "{{SKILLS_LANGUAGES}}";
+  if (/front/.test(key)) return "{{SKILLS_FRONTEND}}";
+  if (/back/.test(key)) return "{{SKILLS_BACKEND}}";
+  if (/\bdata|sql|database/.test(key)) return "{{SKILLS_DATA}}";
+  if (/qual|qa|\btest/.test(key)) return "{{SKILLS_QUALITY}}";
+  return "{{SKILLS_FRONTEND}}";
+}

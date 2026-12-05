@@ -3,9 +3,11 @@ import { test } from "node:test";
 import {
   assignDistinctReplacements,
   buildFormatPreservingReplacementRequests,
+  buildReplacements,
   sanitizeReplacementText,
   validateTemplateText,
 } from "./docs.js";
+import type { ContentLibrary } from "./library-types.js";
 
 test("rejects ambiguous EXP_SCT placeholder", () => {
   assert.throws(() => validateTemplateText("Experience {{EXP_SCT}} more"), /ambiguous placeholder/);
@@ -61,4 +63,62 @@ test("format-preserving requests insert after the placeholder then delete it", (
     },
     { deleteContentRange: { range: { startIndex: 10, endIndex: 20 } } },
   ]);
+});
+
+test("buildReplacements fills skills and keyword placeholders from the library selection", () => {
+  const library: ContentLibrary = {
+    jobTitles: [],
+    keywords: [],
+    skills: [
+      {
+        skillId: "s1",
+        skill: "TypeScript",
+        category: "Languages",
+        lastUsed: "",
+        verified: "Yes",
+        source: "",
+        reviewNotes: "",
+      },
+      {
+        skillId: "s2",
+        skill: "React",
+        category: "Front End",
+        lastUsed: "",
+        verified: "Yes",
+        source: "",
+        reviewNotes: "",
+      },
+    ],
+    employment: [],
+    bullets: [],
+    bulletKeywords: [],
+    summaries: [],
+    resumeHistory: [],
+  };
+  const replacements = buildReplacements(library, {
+    company: "Acme",
+    targetTitle: "Engineer",
+    jobPostingUrl: "https://example.com",
+    titleText: "Engineer",
+    summaryText: "",
+    summaryId: "",
+    skillIds: ["s1", "s2"],
+    keywordsText: "React, TypeScript",
+    bulletsByPlaceholder: {
+      "{{EXP_SAN}}": ["a", "b", "c"],
+      "{{EXP_SC}}": ["a", "b", "c"],
+      "{{EXP_UHG}}": ["a", "b", "c"],
+      "{{EXP_SC3}}": ["a", "b", "c"],
+      "{{EXP_ST}}": ["a", "b", "c"],
+      "{{EXP_IT}}": ["a", "b", "c"],
+      "{{EXP_INDEPENDENT_PROJECTS}}": ["a", "b", "c"],
+    },
+    bulletIdsByPlaceholder: {},
+    destinationFolderId: "folder",
+  });
+  assert.equal(replacements.get("{{SKILLS_LANGUAGES}}")?.[0], "TypeScript");
+  assert.equal(replacements.get("{{SKILLS_FRONTEND}}")?.[0], "React");
+  assert.equal(replacements.get("{{SKILLS}}")?.[0], "TypeScript, React");
+  assert.equal(replacements.get("{{KEYWORDS}}")?.[0], "React, TypeScript");
+  assert.equal(replacements.get("{{MATCHED_KEYWORDS}}")?.[0], "React, TypeScript");
 });
