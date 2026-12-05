@@ -1,3 +1,4 @@
+import { isApproved } from "./approval.js";
 import {
   HistoryLogError,
   buildPreviewText,
@@ -258,7 +259,6 @@ function renderMatch(): void {
     employersEl.append(fieldset);
   }
 
-  renderWarnings([...match.blockers.map((line) => `Blocked: ${line}`), ...match.warnings]);
   refreshPreview();
   saveButton.disabled = !match.canGenerate;
 }
@@ -273,12 +273,24 @@ function refreshPreview(): void {
     skillIds: selection.skillIds,
     bulletsByPlaceholder: selection.bulletIdsByPlaceholder,
   });
+  // Prefer library-gap blockers from matching (e.g. nothing approved yet) over
+  // generic empty-select messages from validateSelection.
+  const libraryBlockers = (match?.blockers ?? []).map((line) => `Blocked: ${line}`);
+  const selectionBlockers = validation.blockers
+    .filter((line) => {
+      if (libraryBlockers.length === 0) return true;
+      if (line === "Select an approved job title headline.") return false;
+      if (/must have exactly 3 bullets\.$/.test(line)) return false;
+      return true;
+    })
+    .map((line) => `Blocked: ${line}`);
   renderWarnings([
-    ...validation.blockers.map((line) => `Blocked: ${line}`),
+    ...libraryBlockers,
+    ...selectionBlockers,
     ...validation.warnings,
     ...(match?.warnings ?? []),
   ]);
-  saveButton.disabled = validation.blockers.length > 0;
+  saveButton.disabled = validation.blockers.length > 0 || Boolean(match && !match.canGenerate);
 }
 
 async function attachToJob(versionLabel: string, url: string): Promise<void> {
@@ -518,12 +530,26 @@ async function init(): Promise<void> {
           ),
         });
         // #endregion
+        const approvedTitles = match.approvedTitles.length;
+        const approvedSummaries = match.approvedSummaries.length;
+        const approvedSkills = match.approvedSkills.length;
+        const approvedBullets = library.bullets.filter((row) => isApproved(row.status)).length;
         const keywordNote = match.jdKeywords.length
           ? ` Ranked from keywords: ${match.jdKeywords.slice(0, 8).join(", ")}.`
           : " Little keyword overlap found — review selections carefully.";
-        status.textContent = match.canGenerate
-          ? `Review keyword-ranked selections, then save.${keywordNote}`
-          : `Matching found gaps.${keywordNote}`;
+        if (match.canGenerate) {
+          status.textContent = `Review keyword-ranked selections, then save.${keywordNote}`;
+        } else if (approvedTitles === 0 || approvedBullets === 0) {
+          status.textContent =
+            `Cannot generate yet — library approvals are empty ` +
+            `(titles ${approvedTitles}/${library.jobTitles.length}, ` +
+            `summaries ${approvedSummaries}/${library.summaries.length}, ` +
+            `skills ${approvedSkills}/${library.skills.length}, ` +
+            `bullets ${approvedBullets}/${library.bullets.length}). ` +
+            `In the content library spreadsheet, set Approved/Status/Verified to Yes or Approved, then Load library again.`;
+        } else {
+          status.textContent = `Matching found gaps.${keywordNote}`;
+        }
       } catch (error) {
         // #region agent log
         await agentLog("H5", "resume.ts:load-library-error", "Load library / match failed", {

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildMatch, keywordsConflict, termMatches, validateSelection } from "./match.js";
+import {
+  buildMatch,
+  findEmployersForAliases,
+  keywordsConflict,
+  termMatches,
+  validateSelection,
+} from "./match.js";
 import type { ContentLibrary } from "./library-types.js";
 
 test("Java does not match JavaScript", () => {
@@ -293,4 +299,30 @@ test("draft skills and titles never pass", () => {
   });
   assert.ok(!result.approvedTitles.some((row) => row.id === "t2"));
   assert.ok(!result.approvedSkills.some((row) => row.skillId === "s2"));
+});
+
+test("employer aliases match exact IDs only", () => {
+  const library = sampleLibrary();
+  const st = findEmployersForAliases(library.employment, ["ST"]);
+  assert.deepEqual(
+    st.map((row) => row.employerId),
+    [],
+    "ST must not match Straight Arrow via company substring",
+  );
+  const san = findEmployersForAliases(library.employment, ["SAN"]);
+  assert.deepEqual(
+    san.map((row) => row.employerId),
+    ["SAN"],
+  );
+  const it = findEmployersForAliases(library.employment, ["IT"]);
+  assert.deepEqual(
+    it.map((row) => row.employerId),
+    [],
+    "IT must not match UnitedHealth via company substring",
+  );
+  const uhg = findEmployersForAliases(library.employment, ["UHG"]);
+  assert.deepEqual(
+    uhg.map((row) => row.employerId),
+    ["UHG"],
+  );
 });
