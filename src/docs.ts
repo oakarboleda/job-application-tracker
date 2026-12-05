@@ -3,8 +3,10 @@ import { RESUME_SCOPES, googleFetch } from "./google-auth.js";
 import type { ContentLibrary, SkillPlaceholder } from "./library-types.js";
 import {
   AMBIGUOUS_PLACEHOLDERS,
+  BASELINE_SKILLS_BY_PLACEHOLDER,
   EMPLOYER_PLACEHOLDERS,
   KEYWORD_PLACEHOLDERS,
+  mergeSkillsWithoutDuplicates,
   SKILLS_COMBINED_PLACEHOLDERS,
   SKILL_PLACEHOLDERS,
   skillPlaceholderForCategory,
@@ -89,7 +91,9 @@ function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Recor
 
   const result = {} as Record<SkillPlaceholder, string>;
   for (const placeholder of SKILL_PLACEHOLDERS) {
-    result[placeholder] = buckets[placeholder].join(", ");
+    const baseline = BASELINE_SKILLS_BY_PLACEHOLDER[placeholder] ?? [];
+    const merged = mergeSkillsWithoutDuplicates(baseline, buckets[placeholder]);
+    result[placeholder] = merged.join(", ");
   }
   return result;
 }

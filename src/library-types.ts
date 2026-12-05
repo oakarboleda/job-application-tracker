@@ -142,12 +142,71 @@ export type SkillPlaceholder = (typeof SKILL_PLACEHOLDERS)[number];
 export const SKILLS_COMBINED_PLACEHOLDERS = ["{{SKILLS}}", "{{TECHNICAL_SKILLS}}"] as const;
 export const KEYWORD_PLACEHOLDERS = ["{{KEYWORDS}}", "{{MATCHED_KEYWORDS}}"] as const;
 
+/**
+ * Always-on core skills for Languages / Frontend placeholders.
+ * Matched sheet skills are merged on top without duplicating these labels.
+ */
+export const BASELINE_SKILLS_BY_PLACEHOLDER: Readonly<Partial<Record<SkillPlaceholder, readonly string[]>>> = {
+  "{{SKILLS_LANGUAGES}}": [
+    "TypeScript",
+    "JavaScript (ES6+)",
+    "Python",
+    "PHP",
+    "SQL",
+    "Java",
+    "C++",
+    "HTML5",
+    "CSS3",
+  ],
+  "{{SKILLS_FRONTEND}}": [
+    "React",
+    "React Native",
+    "Next.js",
+    "Tailwind CSS",
+    "Design Tokens",
+    "Component Libraries (Abyss Library, Atomic Design)",
+    "WordPress Block Themes",
+    "WCAG 2.0",
+  ],
+};
+
+/** Normalize a skill label for duplicate detection (ignore parentheticals / punctuation). */
+export function skillDedupeKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9+#.]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/** Baseline first, then extras — skip labels that already appear under the same dedupe key. */
+export function mergeSkillsWithoutDuplicates(
+  baseline: readonly string[],
+  extras: readonly string[],
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const name of [...baseline, ...extras]) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    const key = skillDedupeKey(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
 export const SKILL_CATEGORY_TO_PLACEHOLDER: Record<string, SkillPlaceholder> = {
   languages: "{{SKILLS_LANGUAGES}}",
   language: "{{SKILLS_LANGUAGES}}",
+  "core languages": "{{SKILLS_LANGUAGES}}",
   frontend: "{{SKILLS_FRONTEND}}",
   "front-end": "{{SKILLS_FRONTEND}}",
   "front end": "{{SKILLS_FRONTEND}}",
+  "frontend & design systems": "{{SKILLS_FRONTEND}}",
+  "frontend and design systems": "{{SKILLS_FRONTEND}}",
   backend: "{{SKILLS_BACKEND}}",
   "back-end": "{{SKILLS_BACKEND}}",
   "back end": "{{SKILLS_BACKEND}}",

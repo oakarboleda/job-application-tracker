@@ -9,8 +9,30 @@ import type {
   SkillRow,
   SummaryRow,
 } from "./library-types.js";
-import { EMPLOYER_PLACEHOLDERS } from "./library-types.js";
+import {
+  BASELINE_SKILLS_BY_PLACEHOLDER,
+  EMPLOYER_PLACEHOLDERS,
+  skillDedupeKey,
+  skillPlaceholderForCategory,
+  type SkillPlaceholder,
+} from "./library-types.js";
 import { lintWritingFields } from "./writing-lint.js";
+
+/** Placeholders that always keep a core baseline skill set. */
+const BASELINE_SKILL_PLACEHOLDERS: ReadonlySet<SkillPlaceholder> = new Set(
+  Object.keys(BASELINE_SKILLS_BY_PLACEHOLDER) as SkillPlaceholder[],
+);
+
+function baselineSkillKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const skills of Object.values(BASELINE_SKILLS_BY_PLACEHOLDER)) {
+    for (const name of skills ?? []) {
+      const key = skillDedupeKey(name);
+      if (key) keys.add(key);
+    }
+  }
+  return keys;
+}
 
 /** Tokens that must not be treated as interchangeable. */
 const DISTINCT_TECH = [
@@ -272,6 +294,28 @@ export function selectSkillsByRelevance(
   return Array.from(selected.values())
     .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId))
     .map((row) => row.skill.skillId);
+}
+
+/**
+ * Always include approved sheet skills that match the Languages/Frontend baseline
+ * list (by deduped name), so those placeholders stay filled without duplicates.
+ */
+export function ensureBaselineSkillIds(
+  selectedIds: readonly string[],
+  approvedSkills: readonly SkillRow[],
+): string[] {
+  const baselineKeys = baselineSkillKeys();
+  const ordered = [...selectedIds];
+  const seen = new Set(selectedIds);
+  for (const skill of approvedSkills) {
+    if (seen.has(skill.skillId)) continue;
+    const placeholder = skillPlaceholderForCategory(skill.category);
+    if (!BASELINE_SKILL_PLACEHOLDERS.has(placeholder)) continue;
+    if (!baselineKeys.has(skillDedupeKey(skill.skill))) continue;
+    seen.add(skill.skillId);
+    ordered.push(skill.skillId);
+  }
+  return ordered;
 }
 
 function expandKeywordTerms(keyword: KeywordRow): string[] {
@@ -767,20 +811,26 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
       matched: skillAppearsInJd(skill, jdCorpus, library.keywords),
     }))
     .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId));
-  // Ranked selection: relative score threshold + per-category coverage; user can still add more.
-  const selectedSkillIds = selectSkillsByRelevance(scoredSkills);
+  // Ranked selection + always-on Languages/Frontend baseline; user can still uncheck.
+  const rankedSkillIds = selectSkillsByRelevance(scoredSkills);
+  const selectedSkillIds = ensureBaselineSkillIds(rankedSkillIds, approvedSkills);
   const skillScores: Record<string, number> = {};
   for (const row of scoredSkills) skillScores[row.skill.skillId] = row.score;
+  const baselineAdded = selectedSkillIds.length - rankedSkillIds.length;
   if (approvedSkills.length && !selectedSkillIds.length && jdCorpus.trim()) {
     warnings.push("No approved skills scored high enough against the scraped page; select skills manually.");
   } else if (selectedSkillIds.length) {
     const top = scoredSkills
-      .filter((row) => selectedSkillIds.includes(row.skill.skillId))
+      .filter((row) => rankedSkillIds.includes(row.skill.skillId))
       .slice(0, 5)
       .map((row) => `${row.skill.skill} (${row.score.toFixed(1)})`)
       .join(", ");
+    const baselineNote =
+      baselineAdded > 0
+        ? ` Also kept ${baselineAdded} approved Languages/Frontend skill${baselineAdded === 1 ? "" : "s"} as a baseline.`
+        : "";
     warnings.push(
-      `Ranked and pre-selected ${selectedSkillIds.length} approved skill${selectedSkillIds.length === 1 ? "" : "s"} from scraped-page relevance${top ? `: ${top}` : ""}. You can check additional skills below.`,
+      `Ranked and pre-selected ${rankedSkillIds.length} approved skill${rankedSkillIds.length === 1 ? "" : "s"} from scraped-page relevance${top ? `: ${top}` : ""}.${baselineNote} You can check additional skills below.`,
     );
   }
 

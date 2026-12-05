@@ -116,9 +116,24 @@ test("buildReplacements fills skills and keyword placeholders from the library s
     bulletIdsByPlaceholder: {},
     destinationFolderId: "folder",
   });
-  assert.equal(replacements.get("{{SKILLS_LANGUAGES}}")?.[0], "TypeScript");
-  assert.equal(replacements.get("{{SKILLS_FRONTEND}}")?.[0], "React");
+  const languages = replacements.get("{{SKILLS_LANGUAGES}}")?.[0] ?? "";
+  const frontend = replacements.get("{{SKILLS_FRONTEND}}")?.[0] ?? "";
+  assert.match(languages, /^TypeScript,/);
+  assert.match(languages, /JavaScript \(ES6\+\)/);
+  assert.doesNotMatch(languages, /TypeScript, TypeScript/);
+  assert.match(frontend, /^React,/);
+  assert.match(frontend, /React Native/);
+  assert.doesNotMatch(frontend, /React, React,/);
   assert.equal(replacements.get("{{SKILLS}}")?.[0], "TypeScript, React");
   assert.equal(replacements.get("{{KEYWORDS}}")?.[0], "React, TypeScript");
   assert.equal(replacements.get("{{MATCHED_KEYWORDS}}")?.[0], "React, TypeScript");
+});
+
+test("mergeSkillsWithoutDuplicates keeps baseline wording and skips sheet duplicates", async () => {
+  const { mergeSkillsWithoutDuplicates } = await import("./library-types.js");
+  const merged = mergeSkillsWithoutDuplicates(
+    ["TypeScript", "JavaScript (ES6+)", "React"],
+    ["TypeScript", "JavaScript", "Vue"],
+  );
+  assert.deepEqual(merged, ["TypeScript", "JavaScript (ES6+)", "React", "Vue"]);
 });
