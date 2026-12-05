@@ -4,13 +4,7 @@
   "version": "0.1.10",
   "description": "Fill application contact fields and track jobs from your browser.",
   "permissions": ["activeTab", "identity", "scripting", "storage", "tabs"],
-  "host_permissions": [
-    "https://www.googleapis.com/*",
-    "http://*/*",
-    "https://*/*",
-    "http://127.0.0.1:7825/*",
-    "http://localhost:7825/*"
-  ],
+  "host_permissions": ["https://www.googleapis.com/*", "http://*/*", "https://*/*"],
   "action": { "default_popup": "popup.html" },
   "options_page": "profile.html"
 }
