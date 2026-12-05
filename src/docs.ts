@@ -4,8 +4,10 @@ import type { ContentLibrary, SkillPlaceholder } from "./library-types.js";
 import {
   AMBIGUOUS_PLACEHOLDERS,
   EMPLOYER_PLACEHOLDERS,
-  SKILL_CATEGORY_TO_PLACEHOLDER,
+  KEYWORD_PLACEHOLDERS,
+  SKILLS_COMBINED_PLACEHOLDERS,
   SKILL_PLACEHOLDERS,
+  skillPlaceholderForCategory,
 } from "./library-types.js";
 import { appendResumeHistory } from "./sheets.js";
 import {
@@ -26,6 +28,8 @@ export interface ResumeSelection {
   summaryText: string;
   summaryId: string;
   skillIds: string[];
+  /** Approved keyword-bank terms matched to the job description. */
+  keywordsText: string;
   /** placeholder -> exactly 3 approved bullet texts */
   bulletsByPlaceholder: Record<string, string[]>;
   /** placeholder -> exactly 3 approved bullet IDs */
@@ -80,9 +84,7 @@ function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Recor
   };
 
   for (const skill of selected) {
-    const key = SKILL_CATEGORY_TO_PLACEHOLDER[skill.category.trim().toLowerCase()];
-    if (key) buckets[key].push(skill.skill);
-    else buckets["{{SKILLS_FRONTEND}}"].push(skill.skill);
+    buckets[skillPlaceholderForCategory(skill.category)].push(skill.skill);
   }
 
   const result = {} as Record<SkillPlaceholder, string>;
@@ -92,7 +94,15 @@ function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Recor
   return result;
 }
 
-function buildReplacements(library: ContentLibrary, selection: ResumeSelection): Map<string, string[]> {
+function allSelectedSkillsText(library: ContentLibrary, skillIds: string[]): string {
+  return library.skills
+    .filter((skill) => skillIds.includes(skill.skillId))
+    .map((skill) => skill.skill)
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function buildReplacements(library: ContentLibrary, selection: ResumeSelection): Map<string, string[]> {
   const map = new Map<string, string[]>();
   map.set("{{JOB_TITLE}}", [selection.titleText]);
   map.set("{{PROFESSIONAL_SUMMARY}}", [selection.summaryText || ""]);
@@ -100,6 +110,13 @@ function buildReplacements(library: ContentLibrary, selection: ResumeSelection):
   const skills = skillsByPlaceholder(library, selection.skillIds);
   for (const placeholder of SKILL_PLACEHOLDERS) {
     map.set(placeholder, [skills[placeholder]]);
+  }
+  const combinedSkills = allSelectedSkillsText(library, selection.skillIds);
+  for (const placeholder of SKILLS_COMBINED_PLACEHOLDERS) {
+    map.set(placeholder, [combinedSkills]);
+  }
+  for (const placeholder of KEYWORD_PLACEHOLDERS) {
+    map.set(placeholder, [selection.keywordsText || ""]);
   }
 
   for (const slot of EMPLOYER_PLACEHOLDERS) {
@@ -297,8 +314,10 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
   validateTemplateText(extractText(content));
 
   const runs = collectTextRuns(content);
+  const templateText = extractText(content);
   const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
-  const uniformReplaceRequests: DocsWriteRequest[] = [];
+  let foundSkillPlaceholder = false;
+  let foundKeywordPlaceholder = false;
 
   for (const [placeholder, values] of Array.from(replacements.entries())) {
     const ranges = findPlaceholderRanges(runs, placeholder);
@@ -308,6 +327,12 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       }
       continue;
     }
+    if (placeholder.startsWith("{{SKILLS") || placeholder === "{{TECHNICAL_SKILLS}}") {
+      foundSkillPlaceholder = true;
+    }
+    if ((KEYWORD_PLACEHOLDERS as readonly string[]).includes(placeholder)) {
+      foundKeywordPlaceholder = true;
+    }
 
     const finalValues = assignDistinctReplacements(
       placeholder.repeat(ranges.length),
@@ -315,29 +340,27 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       values.length === 1 ? values : values,
     ).map(sanitizeReplacementText);
 
-    // Official merge path: replaceAllText keeps the placeholder’s character style.
-    const uniform = finalValues.length > 0 && finalValues.every((value) => value === finalValues[0]);
-    if (uniform) {
-      uniformReplaceRequests.push({
-        replaceAllText: {
-          containsText: { text: placeholder, matchCase: true },
-          replaceText: finalValues[0] ?? "",
-        },
-      });
-      continue;
-    }
-
+    // Always use index-based insert-after + delete so placeholders split across
+    // styled runs still populate (replaceAllText can miss those).
     ranges.forEach((range, index) => {
       jobs.push({ ...range, value: finalValues[index] ?? "" });
     });
   }
 
-  // Distinct EXP bullets: insert after each placeholder (inherit its style), then delete it.
-  // Index-based ops must run before length-changing replaceAllText, from the end of the doc.
-  const requests: DocsWriteRequest[] = [
-    ...buildFormatPreservingReplacementRequests(jobs),
-    ...uniformReplaceRequests,
-  ];
+  const hasSkillToken = /\{\{SKILLS(?:_[A-Z]+)?\}\}|\{\{TECHNICAL_SKILLS\}\}/.test(templateText);
+  const hasKeywordToken = /\{\{KEYWORDS\}\}|\{\{MATCHED_KEYWORDS\}\}/.test(templateText);
+  if (hasSkillToken && !foundSkillPlaceholder) {
+    throw new Error(
+      "Template has a skills placeholder, but none matched. Use {{SKILLS}}, {{TECHNICAL_SKILLS}}, or {{SKILLS_LANGUAGES}} / {{SKILLS_FRONTEND}} / {{SKILLS_BACKEND}} / {{SKILLS_DATA}} / {{SKILLS_QUALITY}}.",
+    );
+  }
+  if (hasKeywordToken && !foundKeywordPlaceholder) {
+    throw new Error(
+      "Template has a keywords placeholder, but none matched. Use {{KEYWORDS}} or {{MATCHED_KEYWORDS}}.",
+    );
+  }
+
+  const requests = buildFormatPreservingReplacementRequests(jobs);
 
   if (requests.length === 0) {
     throw new Error("No template placeholders were replaced.");
@@ -355,7 +378,10 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
     (token) =>
       token === "{{JOB_TITLE}}" ||
       token === "{{PROFESSIONAL_SUMMARY}}" ||
-      token.startsWith("{{SKILLS_") ||
+      token.startsWith("{{SKILLS") ||
+      token === "{{TECHNICAL_SKILLS}}" ||
+      token === "{{KEYWORDS}}" ||
+      token === "{{MATCHED_KEYWORDS}}" ||
       token.startsWith("{{EXP_"),
   );
   if (unsupported.length) {
@@ -372,6 +398,8 @@ export function buildPreviewText(library: ContentLibrary, selection: ResumeSelec
     "",
     "Skills",
     ...SKILL_PLACEHOLDERS.map((placeholder) => `${placeholder}: ${skills[placeholder] || "—"}`),
+    `{{SKILLS}}: ${allSelectedSkillsText(library, selection.skillIds) || "—"}`,
+    `{{KEYWORDS}}: ${selection.keywordsText || "—"}`,
     "",
   ];
   for (const slot of EMPLOYER_PLACEHOLDERS) {

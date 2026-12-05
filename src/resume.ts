@@ -111,6 +111,7 @@ function currentSelection(): ResumeSelection {
     summaryText: summary?.summary || "",
     summaryId: summaryId || "",
     skillIds,
+    keywordsText: (match.matchedApprovedKeywords ?? []).join(", "),
     bulletsByPlaceholder,
     bulletIdsByPlaceholder,
     destinationFolderId: "",
