@@ -207,6 +207,29 @@ li button {
   overflow-wrap: anywhere;
 }
 
+.job-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.job-row .job-open {
+  flex: 1;
+  min-width: 0;
+}
+
+.job-row .job-delete {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+  color: #8a2b12;
+  border-color: #d4a59a;
+}
+
+.job-row .job-delete:hover {
+  background: #f8ebe7;
+}
+
 button:hover {
   background: #ebf3f2;
 }

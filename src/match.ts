@@ -878,7 +878,10 @@ export function validateSelection(
       continue;
     }
     if (new Set(ids).size !== 3) {
-      blockers.push(`${slot.label} has duplicate bullet IDs.`);
+      const dupes = ids.filter((id, index) => ids.indexOf(id) !== index);
+      blockers.push(
+        `${slot.label} has duplicate bullet IDs (${Array.from(new Set(dupes)).join(", ")}). Pick three different bullets.`,
+      );
       continue;
     }
     const allowedEmployers = findEmployersForAliases(library.employment, slot.employerAliases);

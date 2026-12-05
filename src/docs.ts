@@ -113,34 +113,50 @@ function buildReplacements(library: ContentLibrary, selection: ResumeSelection):
   return map;
 }
 
-function extractText(content: unknown[]): string {
-  const parts: string[] = [];
-  for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    const paragraph = (block as { paragraph?: { elements?: unknown[] } }).paragraph;
-    if (!paragraph?.elements) continue;
-    for (const element of paragraph.elements) {
-      if (!element || typeof element !== "object") continue;
-      const textRun = (element as { textRun?: { content?: string } }).textRun;
-      if (textRun?.content) parts.push(textRun.content);
-    }
-  }
-  return parts.join("");
-}
-
 interface TextRunLocation {
   startIndex: number;
   endIndex: number;
   text: string;
 }
 
-function collectTextRuns(content: unknown[]): TextRunLocation[] {
-  const runs: TextRunLocation[] = [];
+/** Walk body paragraphs and nested table cells in document order. */
+function walkStructuralContent(
+  content: unknown[],
+  onParagraph: (elements: unknown[]) => void,
+): void {
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const paragraph = (block as { paragraph?: { elements?: unknown[] } }).paragraph;
-    if (!paragraph?.elements) continue;
-    for (const element of paragraph.elements) {
+    if (paragraph?.elements) onParagraph(paragraph.elements);
+
+    const table = (block as { table?: { tableRows?: unknown[] } }).table;
+    for (const row of table?.tableRows ?? []) {
+      if (!row || typeof row !== "object") continue;
+      for (const cell of (row as { tableCells?: unknown[] }).tableCells ?? []) {
+        if (!cell || typeof cell !== "object") continue;
+        const cellContent = (cell as { content?: unknown[] }).content;
+        if (cellContent) walkStructuralContent(cellContent, onParagraph);
+      }
+    }
+  }
+}
+
+function extractText(content: unknown[]): string {
+  const parts: string[] = [];
+  walkStructuralContent(content, (elements) => {
+    for (const element of elements) {
+      if (!element || typeof element !== "object") continue;
+      const textRun = (element as { textRun?: { content?: string } }).textRun;
+      if (textRun?.content) parts.push(textRun.content);
+    }
+  });
+  return parts.join("");
+}
+
+function collectTextRuns(content: unknown[]): TextRunLocation[] {
+  const runs: TextRunLocation[] = [];
+  walkStructuralContent(content, (elements) => {
+    for (const element of elements) {
       if (!element || typeof element !== "object") continue;
       const typed = element as {
         startIndex?: number;
@@ -155,8 +171,47 @@ function collectTextRuns(content: unknown[]): TextRunLocation[] {
         });
       }
     }
-  }
+  });
   return runs;
+}
+
+/** Keep replacements as a single paragraph run so list/table layout does not split. */
+export function sanitizeReplacementText(value: string): string {
+  return value.replace(/\r\n/g, "\n").replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim();
+}
+
+type DocsWriteRequest = {
+  deleteContentRange?: { range: { startIndex: number; endIndex: number } };
+  insertText?: { location: { index: number }; text: string };
+  replaceAllText?: {
+    containsText: { text: string; matchCase: boolean };
+    replaceText: string;
+  };
+};
+
+/**
+ * Build Docs batchUpdate requests that preserve placeholder text styles.
+ * Inserts the replacement immediately after the placeholder (so style comes from
+ * the placeholder’s last character), then deletes the placeholder — never
+ * delete-then-insert, which inherits style from the wrong neighbor.
+ */
+export function buildFormatPreservingReplacementRequests(
+  jobs: ReadonlyArray<{ startIndex: number; endIndex: number; value: string }>,
+): DocsWriteRequest[] {
+  const requests: DocsWriteRequest[] = [];
+  const sorted = [...jobs].sort((a, b) => b.startIndex - a.startIndex || b.endIndex - a.endIndex);
+  for (const job of sorted) {
+    const text = sanitizeReplacementText(job.value);
+    if (text) {
+      requests.push({
+        insertText: { location: { index: job.endIndex }, text },
+      });
+    }
+    requests.push({
+      deleteContentRange: { range: { startIndex: job.startIndex, endIndex: job.endIndex } },
+    });
+  }
+  return requests;
 }
 
 function findPlaceholderRanges(
@@ -242,12 +297,8 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
   validateTemplateText(extractText(content));
 
   const runs = collectTextRuns(content);
-  type DeleteInsert = {
-    deleteContentRange?: { range: { startIndex: number; endIndex: number } };
-    insertText?: { location: { index: number }; text: string };
-  };
-  const requests: DeleteInsert[] = [];
   const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
+  const uniformReplaceRequests: DocsWriteRequest[] = [];
 
   for (const [placeholder, values] of Array.from(replacements.entries())) {
     const ranges = findPlaceholderRanges(runs, placeholder);
@@ -262,22 +313,31 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       placeholder.repeat(ranges.length),
       placeholder,
       values.length === 1 ? values : values,
-    );
+    ).map(sanitizeReplacementText);
+
+    // Official merge path: replaceAllText keeps the placeholder’s character style.
+    const uniform = finalValues.length > 0 && finalValues.every((value) => value === finalValues[0]);
+    if (uniform) {
+      uniformReplaceRequests.push({
+        replaceAllText: {
+          containsText: { text: placeholder, matchCase: true },
+          replaceText: finalValues[0] ?? "",
+        },
+      });
+      continue;
+    }
 
     ranges.forEach((range, index) => {
       jobs.push({ ...range, value: finalValues[index] ?? "" });
     });
   }
 
-  jobs.sort((a, b) => b.startIndex - a.startIndex);
-  for (const job of jobs) {
-    requests.push({
-      deleteContentRange: { range: { startIndex: job.startIndex, endIndex: job.endIndex } },
-    });
-    requests.push({
-      insertText: { location: { index: job.startIndex }, text: job.value },
-    });
-  }
+  // Distinct EXP bullets: insert after each placeholder (inherit its style), then delete it.
+  // Index-based ops must run before length-changing replaceAllText, from the end of the doc.
+  const requests: DocsWriteRequest[] = [
+    ...buildFormatPreservingReplacementRequests(jobs),
+    ...uniformReplaceRequests,
+  ];
 
   if (requests.length === 0) {
     throw new Error("No template placeholders were replaced.");

@@ -59,19 +59,51 @@ function openJob(job: JobRecord): void {
   }
 }
 
+async function deleteJob(jobId: string): Promise<void> {
+  const job = jobs.find((row) => row.id === jobId);
+  if (!job) return;
+  const label = [job.role, job.company].filter(Boolean).join(" at ") || "this job";
+  if (!window.confirm(`Delete saved job “${label}”? This cannot be undone.`)) return;
+
+  const next = jobs.filter((row) => row.id !== jobId);
+  await chrome.storage.local.set({ jobs: next });
+  jobs = next;
+  if (editingId === jobId) {
+    editingId = undefined;
+    form.reset();
+  }
+  renderJobs();
+  show("Job deleted.");
+}
+
 function renderJobs(): void {
   jobList.replaceChildren();
   exportButton.disabled = jobs.length === 0;
   for (const job of jobs) {
     const row = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = [job.role, job.company, job.status].join(" · ");
-    button.addEventListener("click", () => {
+    row.className = "job-row";
+
+    const openButton = document.createElement("button");
+    openButton.type = "button";
+    openButton.className = "job-open";
+    openButton.textContent = [job.role, job.company, job.status].join(" · ");
+    openButton.addEventListener("click", () => {
       openJob(job);
       show("Editing saved job.");
     });
-    row.append(button);
+
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "job-delete";
+    deleteButton.setAttribute("aria-label", `Delete ${job.role} at ${job.company}`);
+    deleteButton.textContent = "Delete";
+    deleteButton.addEventListener("click", () => {
+      void deleteJob(job.id).catch(() => {
+        show("Could not delete the saved job.");
+      });
+    });
+
+    row.append(openButton, deleteButton);
     jobList.append(row);
   }
 }
