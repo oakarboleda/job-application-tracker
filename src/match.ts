@@ -100,6 +100,8 @@ export interface MatchResult {
   skillScores: Record<string, number>;
   employers: EmployerSelection[];
   jdKeywords: string[];
+  /** Keyword-bank rows that are approved and appear in the job description. */
+  matchedApprovedKeywords: string[];
   keywordsWithoutEvidence: string[];
   unrecognizedTerms: string[];
   warnings: string[];
@@ -358,6 +360,24 @@ export function extractJdKeywords(fullJd: string, keywords: KeywordRow[]): strin
   return found;
 }
 
+/** Approved keyword-bank rows whose terms appear in the job description. */
+export function extractMatchedApprovedKeywords(
+  fullJd: string,
+  keywords: KeywordRow[],
+): string[] {
+  const found: string[] = [];
+  for (const keyword of keywords) {
+    if (!isApproved(keyword.status)) continue;
+    for (const term of expandKeywordTerms(keyword)) {
+      if (!termMatches(fullJd, term)) continue;
+      const label = keyword.primaryKeyword || term;
+      if (!found.some((item) => normalize(item) === normalize(label))) found.push(label);
+      break;
+    }
+  }
+  return found;
+}
+
 function classifyMatchedTerms(
   terms: string[],
   requiredText: string,
@@ -469,14 +489,31 @@ export function selectDistinctBullets(
   return selected.map((row) => row.bullet);
 }
 
-/** Match template slots to employment rows by exact employer ID only.
- * Short codes like ST/IT must not substring-match company names ("Straight", "United"). */
+/**
+ * Match an employer ID to a slot alias.
+ * Exact codes only by default (ST/IT must not substring-match company names).
+ * `SCC{number}` style aliases match that prefix plus one or more digits (e.g. SCC1).
+ */
+export function employerIdMatchesAlias(employerId: string, alias: string): boolean {
+  const id = normalize(employerId);
+  const pattern = normalize(alias);
+  if (!id || !pattern) return false;
+  if (pattern.endsWith("{number}")) {
+    const prefix = pattern.slice(0, -"{number}".length);
+    if (!prefix) return false;
+    return new RegExp(`^${escapeRegExp(prefix)}\\d+$`).test(id);
+  }
+  return id === pattern;
+}
+
+/** Match template slots to employment rows by employer ID aliases. */
 export function findEmployersForAliases(
   employment: EmploymentRow[],
   aliases: readonly string[],
 ): EmploymentRow[] {
-  const aliasSet = new Set(aliases.map(normalize));
-  return employment.filter((row) => aliasSet.has(normalize(row.employerId)));
+  return employment.filter((row) =>
+    aliases.some((alias) => employerIdMatchesAlias(row.employerId, alias)),
+  );
 }
 
 function scoreTextAgainstJd(
@@ -602,7 +639,9 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   const blockers: string[] = [];
   const { required, preferred, description, full } = corpusForMatch(input);
   const jdIndex = buildJdTermIndex(required, preferred, description || full, library.keywords);
-  const jdKeywords = extractJdKeywords(full || required, library.keywords);
+  const jdCorpus = full || required;
+  const jdKeywords = extractJdKeywords(jdCorpus, library.keywords);
+  const matchedApprovedKeywords = extractMatchedApprovedKeywords(jdCorpus, library.keywords);
 
   if (!full.trim()) {
     warnings.push("No job description or qualifications text provided. Matching cannot rank bullets by keywords.");
@@ -653,7 +692,6 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   }
 
   const approvedSkills = library.skills.filter((row) => isApproved(row.verified));
-  const jdCorpus = full || required;
   const scoredSkills = approvedSkills
     .map((skill) => ({
       skill,
@@ -784,6 +822,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     skillScores,
     employers,
     jdKeywords,
+    matchedApprovedKeywords,
     keywordsWithoutEvidence: withoutEvidence,
     unrecognizedTerms: unrecognized,
     warnings,

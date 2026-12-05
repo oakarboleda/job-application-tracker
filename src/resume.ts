@@ -41,6 +41,7 @@ const warningsEl = requireElement<HTMLParagraphElement>("#warnings");
 const titleSelect = requireElement<HTMLSelectElement>("#title");
 const summarySelect = requireElement<HTMLSelectElement>("#summary");
 const skillsEl = requireElement<HTMLDivElement>("#skills");
+const matchedKeywordsEl = requireElement<HTMLDivElement>("#matched-keywords");
 const employersEl = requireElement<HTMLDivElement>("#employers");
 const preview = requireElement<HTMLTextAreaElement>("#preview");
 const saveButton = requireElement<HTMLButtonElement>("#save");
@@ -209,6 +210,22 @@ function renderMatch(): void {
       ),
     );
     skillsEl.append(label);
+  }
+
+  matchedKeywordsEl.replaceChildren();
+  const matchedKeywords = currentMatch.matchedApprovedKeywords ?? [];
+  if (matchedKeywords.length === 0) {
+    matchedKeywordsEl.dataset.empty = "true";
+    matchedKeywordsEl.textContent = "No approved keywords matched the job description.";
+  } else {
+    delete matchedKeywordsEl.dataset.empty;
+    for (const keyword of matchedKeywords) {
+      const chip = document.createElement("span");
+      chip.className = "keyword-chip";
+      chip.setAttribute("role", "listitem");
+      chip.textContent = keyword;
+      matchedKeywordsEl.append(chip);
+    }
   }
 
   employersEl.replaceChildren();
