@@ -13,6 +13,46 @@ import { assertResumeSettings, loadResumeSettings } from "./settings.js";
 import { existingVersionLabels, loadContentLibrary } from "./sheets.js";
 import type { CapturedJob, JobRecord, ResumePrepPayload } from "./types.js";
 
+// #region agent log
+async function agentLog(
+  hypothesisId: string,
+  location: string,
+  message: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const payload = {
+    sessionId: "47d40a",
+    runId: "pre-fix",
+    hypothesisId,
+    location,
+    message,
+    data,
+    timestamp: Date.now(),
+  };
+  console.log("[debug-47d40a]", payload);
+  try {
+    await fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "47d40a" },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    console.warn("[debug-47d40a] ingest failed", error);
+    const existing = document.querySelector<HTMLPreElement>("#debug-47d40a-log");
+    const pre =
+      existing ??
+      (() => {
+        const node = document.createElement("pre");
+        node.id = "debug-47d40a-log";
+        node.hidden = true;
+        document.body.append(node);
+        return node;
+      })();
+    pre.textContent = `${pre.textContent ?? ""}${JSON.stringify(payload)}\n`;
+  }
+}
+// #endregion
+
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
   if (!element) throw new Error(`Missing required element: ${selector}`);
@@ -378,13 +418,91 @@ async function init(): Promise<void> {
         const resumeSettings = await loadResumeSettings();
         assertResumeSettings(resumeSettings);
         library = await loadContentLibrary(resumeSettings.spreadsheetId);
+        // #region agent log
+        const statusSamples = (
+          rows: { status?: string; approved?: string; verified?: string }[],
+          key: "status" | "approved" | "verified",
+        ) => {
+          const counts: Record<string, number> = {};
+          for (const row of rows) {
+            const raw = (row[key] ?? "").trim() || "(empty)";
+            counts[raw] = (counts[raw] ?? 0) + 1;
+          }
+          return counts;
+        };
+        await agentLog("H1-H5", "resume.ts:load-library", "Library loaded raw counts and approval status samples", {
+          titles: library.jobTitles.length,
+          titleApprovedStatuses: statusSamples(library.jobTitles, "approved"),
+          summaries: library.summaries.length,
+          summaryStatuses: statusSamples(library.summaries, "status"),
+          bullets: library.bullets.length,
+          bulletStatuses: statusSamples(library.bullets, "status"),
+          skills: library.skills.length,
+          skillVerified: statusSamples(library.skills, "verified"),
+          employmentIds: library.employment.map((row) => row.employerId),
+          bulletEmployerIds: [...new Set(library.bullets.map((row) => row.employerId))],
+          sampleTitle: library.jobTitles[0]
+            ? {
+                id: library.jobTitles[0].id,
+                approved: library.jobTitles[0].approved,
+                title: library.jobTitles[0].jobTitle.slice(0, 60),
+              }
+            : null,
+          sampleBullet: library.bullets[0]
+            ? {
+                id: library.bullets[0].bulletId,
+                employerId: library.bullets[0].employerId,
+                status: library.bullets[0].status,
+                text: library.bullets[0].existingBullet.slice(0, 80),
+              }
+            : null,
+        });
+        // #endregion
         match = buildMatch(library, {
           requiredText: requiredInput.value,
           preferredText: preferredInput.value,
           jobDescription: payload!.jobDescription,
           advertisedTitle: payload!.role,
         });
+        // #region agent log
+        await agentLog("H1-H2-H4", "resume.ts:after-buildMatch", "buildMatch selection and gap summary", {
+          approvedTitles: match.approvedTitles.length,
+          selectedTitleId: match.selectedTitle?.id ?? null,
+          approvedSummaries: match.approvedSummaries.length,
+          selectedSummaryId: match.selectedSummary?.summaryId ?? null,
+          approvedSkills: match.approvedSkills.length,
+          selectedSkillCount: match.selectedSkillIds.length,
+          blockers: match.blockers,
+          canGenerate: match.canGenerate,
+          employers: match.employers.map((slot) => ({
+            label: slot.label,
+            employerIds: slot.employerIds,
+            candidateCount: slot.candidates.length,
+            selectedCount: slot.selectedBullets.length,
+            topScores: slot.candidates.slice(0, 3).map((row) => ({
+              id: row.bullet.bulletId,
+              employerId: row.bullet.employerId,
+              status: row.bullet.status,
+              score: row.score,
+            })),
+            gap: slot.gap ?? null,
+          })),
+        });
+        // #endregion
         renderMatch();
+        // #region agent log
+        const afterSelection = currentSelection();
+        await agentLog("H3", "resume.ts:after-renderMatch", "DOM selection after renderMatch/refreshPreview", {
+          titleSelectValue: titleSelect.value,
+          titleOptionCount: titleSelect.options.length,
+          summarySelectValue: summarySelect.value,
+          summaryOptionCount: summarySelect.options.length,
+          bulletIdsByPlaceholder: afterSelection.bulletIdsByPlaceholder,
+          bulletCounts: Object.fromEntries(
+            Object.entries(afterSelection.bulletIdsByPlaceholder).map(([key, ids]) => [key, ids.length]),
+          ),
+        });
+        // #endregion
         const keywordNote = match.jdKeywords.length
           ? ` Ranked from keywords: ${match.jdKeywords.slice(0, 8).join(", ")}.`
           : " Little keyword overlap found — review selections carefully.";
@@ -392,6 +510,11 @@ async function init(): Promise<void> {
           ? `Review keyword-ranked selections, then save.${keywordNote}`
           : `Matching found gaps.${keywordNote}`;
       } catch (error) {
+        // #region agent log
+        await agentLog("H5", "resume.ts:load-library-error", "Load library / match failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        // #endregion
         status.textContent = error instanceof Error ? error.message : "Could not load the content library.";
       }
     })();
