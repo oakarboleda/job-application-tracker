@@ -556,9 +556,14 @@ test("SCC{number} matches numbered independent-project employer IDs", () => {
       reviewNotes: "",
     },
   ];
-  const matched = findEmployersForAliases(employment, ["SCC{number}"]);
+  const numberedOnly = findEmployersForAliases(employment, ["SCC{number}"]);
   assert.deepEqual(
-    matched.map((row) => row.employerId),
+    numberedOnly.map((row) => row.employerId),
     ["SCC1", "SCC12"],
+  );
+  const independentSlot = findEmployersForAliases(employment, ["SCC", "SCC{number}"]);
+  assert.deepEqual(
+    independentSlot.map((row) => row.employerId),
+    ["SCC1", "SCC12", "SCC"],
   );
 });

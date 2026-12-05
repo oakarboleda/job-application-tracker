@@ -91,9 +91,7 @@ function currentSelection(): ResumeSelection {
   const bulletIdsByPlaceholder: Record<string, string[]> = {};
 
   for (const slot of EMPLOYER_PLACEHOLDERS) {
-    const selects = Array.from(
-      employersEl.querySelectorAll<HTMLSelectElement>(`select[data-placeholder="${slot.placeholder}"]`),
-    );
+    const selects = slotBulletSelects(slot.placeholder);
     const ids = selects.map((select) => select.value).filter(Boolean);
     bulletIdsByPlaceholder[slot.placeholder] = ids;
     bulletsByPlaceholder[slot.placeholder] = ids.map((id) => {
@@ -152,6 +150,29 @@ function fillSelect(
 
 function approvalTag(value: string | undefined | null): string {
   return isApproved(value) ? "" : "[Not approved] ";
+}
+
+/** Collect the three bullet selects for a template placeholder without CSS attribute quoting issues. */
+function slotBulletSelects(placeholder: string): HTMLSelectElement[] {
+  return Array.from(employersEl.querySelectorAll<HTMLSelectElement>("select")).filter(
+    (select) => select.dataset.placeholder === placeholder,
+  );
+}
+
+/** Disable options already chosen in sibling bullet dropdowns for the same employer. */
+function syncBulletSelectOptions(fieldset: HTMLFieldSetElement): void {
+  const selects = Array.from(fieldset.querySelectorAll<HTMLSelectElement>("select"));
+  const selected = new Set(selects.map((select) => select.value).filter(Boolean));
+  for (const select of selects) {
+    const current = select.value;
+    for (const option of Array.from(select.options)) {
+      if (!option.value) {
+        option.disabled = false;
+        continue;
+      }
+      option.disabled = selected.has(option.value) && option.value !== current;
+    }
+  }
 }
 
 function renderMatch(): void {
@@ -248,6 +269,16 @@ function renderMatch(): void {
         : "No employment row matched this template slot.";
       fieldset.append(empty);
     }
+    // One option per bullet ID (sheet duplicates collapse to the highest-scoring row).
+    const candidatesById = new Map<string, (typeof employer.candidates)[number]>();
+    for (const candidate of employer.candidates) {
+      const id = candidate.bullet.bulletId.trim();
+      if (!id) continue;
+      const previous = candidatesById.get(id);
+      if (!previous || candidate.score > previous.score) candidatesById.set(id, candidate);
+    }
+    const uniqueCandidates = Array.from(candidatesById.values());
+    const usedIds = new Set<string>();
     for (let index = 0; index < 3; index += 1) {
       const label = document.createElement("label");
       label.textContent = `Bullet ${index + 1}`;
@@ -255,11 +286,11 @@ function renderMatch(): void {
       select.dataset.placeholder = employer.placeholder;
       const empty = document.createElement("option");
       empty.value = "";
-      empty.textContent = employer.candidates.length
+      empty.textContent = uniqueCandidates.length
         ? "Select bullet…"
         : "No bullets available…";
       select.append(empty);
-      for (const candidate of employer.candidates) {
+      for (const candidate of uniqueCandidates) {
         const option = document.createElement("option");
         option.value = candidate.bullet.bulletId;
         const hits = [
@@ -277,28 +308,39 @@ function renderMatch(): void {
           );
         select.append(option);
       }
-      const preselected = employer.selectedBullets[index];
-      if (preselected) select.value = preselected.bulletId;
+      const preselected = employer.selectedBullets.find(
+        (bullet) => bullet.bulletId && !usedIds.has(bullet.bulletId),
+      );
+      if (preselected && candidatesById.has(preselected.bulletId.trim())) {
+        select.value = preselected.bulletId;
+        usedIds.add(preselected.bulletId);
+      }
       label.append(select);
       fieldset.append(label);
     }
+    syncBulletSelectOptions(fieldset);
     employersEl.append(fieldset);
   }
 
   refreshPreview();
-  saveButton.disabled = !match.canGenerate;
+}
+
+function selectionValidation(): ReturnType<typeof validateSelection> {
+  if (!library) return { blockers: ["Load the library before saving."], warnings: [] };
+  const selection = currentSelection();
+  return validateSelection(library, {
+    titleId: titleSelect.value || undefined,
+    summaryId: summarySelect.value || undefined,
+    skillIds: selection.skillIds,
+    bulletsByPlaceholder: selection.bulletIdsByPlaceholder,
+  });
 }
 
 function refreshPreview(): void {
   if (!library || !payload) return;
   const selection = currentSelection();
   preview.value = buildPreviewText(library, selection);
-  const validation = validateSelection(library, {
-    titleId: titleSelect.value || undefined,
-    summaryId: summarySelect.value || undefined,
-    skillIds: selection.skillIds,
-    bulletsByPlaceholder: selection.bulletIdsByPlaceholder,
-  });
+  const validation = selectionValidation();
   // Prefer library-gap blockers from matching (e.g. nothing approved yet) over
   // generic empty-select messages from validateSelection.
   const libraryBlockers = (match?.blockers ?? []).map((line) => `Blocked: ${line}`);
@@ -316,7 +358,18 @@ function refreshPreview(): void {
     ...validation.warnings,
     ...(match?.warnings ?? []),
   ]);
-  saveButton.disabled = validation.blockers.length > 0 || Boolean(match && !match.canGenerate);
+  // Keep Save clickable after the library loads so a click can explain blockers
+  // instead of appearing dead when match.canGenerate is sticky-false.
+  saveButton.disabled = false;
+  saveButton.title = validation.blockers.length
+    ? validation.blockers[0] ?? "Fix blockers before saving."
+    : "Save resume to Google Drive";
+}
+
+function reportSaveMessage(message: string): void {
+  result.textContent = message;
+  status.textContent = message;
+  result.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 async function attachToJob(versionLabel: string, url: string): Promise<void> {
@@ -517,8 +570,22 @@ async function init(): Promise<void> {
     }
   });
 
-  selectionSection.addEventListener("change", () => {
+  selectionSection.addEventListener("change", (event) => {
     try {
+      const target = event.target;
+      if (target instanceof HTMLSelectElement && target.dataset.placeholder) {
+        const fieldset = target.closest("fieldset");
+        if (fieldset) {
+          // If this select just duplicated a sibling, clear the sibling copy.
+          const siblings = Array.from(fieldset.querySelectorAll<HTMLSelectElement>("select")).filter(
+            (select) => select !== target,
+          );
+          for (const sibling of siblings) {
+            if (target.value && sibling.value === target.value) sibling.value = "";
+          }
+          syncBulletSelectOptions(fieldset);
+        }
+      }
       refreshPreview();
     } catch {
       // Ignore until library is loaded.
@@ -527,13 +594,23 @@ async function init(): Promise<void> {
 
   saveButton.addEventListener("click", () => {
     void (async () => {
-      if (!library || !payload) return;
+      if (!library || !payload) {
+        reportSaveMessage("Load the library before saving.");
+        return;
+      }
       saveButton.disabled = true;
       retryHistoryButton.hidden = true;
       pendingHistory = undefined;
       driveLink.hidden = true;
-      result.textContent = "Saving resume…";
+      reportSaveMessage("Saving resume…");
       try {
+        const validation = selectionValidation();
+        if (validation.blockers.length) {
+          refreshPreview();
+          throw new Error(validation.blockers.join(" "));
+        }
+
+        await ensureResumeAuth();
         const resumeSettings = await loadResumeSettings();
         assertResumeSettings(resumeSettings);
         // Re-read library immediately before generation.
@@ -543,14 +620,14 @@ async function init(): Promise<void> {
           resumeSettings.defaultOutputFolderId,
           resumeSettings.sourceFolderId,
         );
-        const validation = validateSelection(library, {
+        const revalidation = validateSelection(library, {
           titleId: titleSelect.value || undefined,
           summaryId: summarySelect.value || undefined,
           skillIds: selection.skillIds,
           bulletsByPlaceholder: selection.bulletIdsByPlaceholder,
         });
-        if (validation.blockers.length) {
-          throw new Error(validation.blockers.join(" "));
+        if (revalidation.blockers.length) {
+          throw new Error(revalidation.blockers.join(" "));
         }
 
         const generated = await generateResumeDocument({
@@ -562,7 +639,9 @@ async function init(): Promise<void> {
         });
 
         await attachToJob(generated.versionLabel, generated.documentUrl);
-        result.textContent = `Saved ${generated.versionLabel}. History logged. Application status was not changed.`;
+        reportSaveMessage(
+          `Saved ${generated.versionLabel}. History logged. Application status was not changed.`,
+        );
         driveLink.href = generated.documentUrl;
         driveLink.hidden = false;
       } catch (error) {
@@ -584,13 +663,14 @@ async function init(): Promise<void> {
             documentUrl: error.documentUrl,
           };
           await attachToJob(error.versionLabel, error.documentUrl);
-          result.textContent = error.message;
+          reportSaveMessage(error.message);
           driveLink.href = error.documentUrl;
           driveLink.hidden = false;
           retryHistoryButton.hidden = false;
         } else {
-          result.textContent = error instanceof Error ? error.message : "Could not save the resume.";
+          reportSaveMessage(error instanceof Error ? error.message : "Could not save the resume.");
         }
+      } finally {
         saveButton.disabled = false;
       }
     })();
