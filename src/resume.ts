@@ -324,6 +324,8 @@ async function init(): Promise<void> {
 
   requireElement<HTMLButtonElement>("#scrape-page").addEventListener("click", () => {
     void (async () => {
+      const scrapeButton = requireElement<HTMLButtonElement>("#scrape-page");
+      scrapeButton.disabled = true;
       try {
         status.textContent = "Scraping the active job tab…";
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -340,7 +342,7 @@ async function init(): Promise<void> {
           target: { tabId: matched.id },
           files: ["dist/job-scrape-inject.js"],
         });
-        const [result] = await chrome.scripting.executeScript({
+        const scrapePromise = chrome.scripting.executeScript({
           target: { tabId: matched.id },
           func: () => {
             const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
@@ -349,6 +351,17 @@ async function init(): Promise<void> {
             return scrape();
           },
         });
+        const timedOut = Symbol("scrape-timeout");
+        const raced = await Promise.race([
+          scrapePromise,
+          new Promise<typeof timedOut>((resolve) => {
+            setTimeout(() => resolve(timedOut), 8000);
+          }),
+        ]);
+        if (raced === timedOut) {
+          throw new Error("Scrape timed out. Paste qualifications manually, or try again on a simpler tab.");
+        }
+        const [result] = raced;
         const captured = result?.result;
         if (!captured) throw new Error("No content returned from the job page.");
         requiredInput.value = captured.requiredQualifications || captured.jobDescription;
@@ -383,6 +396,8 @@ async function init(): Promise<void> {
           : "Scrape finished, but little description text was found. Paste qualifications manually if needed.";
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "Could not scrape the job page.";
+      } finally {
+        scrapeButton.disabled = false;
       }
     })();
   });

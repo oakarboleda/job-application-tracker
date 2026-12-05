@@ -285,23 +285,10 @@ async function init(): Promise<void> {
     const jobId = existing?.id ?? editingId;
     if (!jobId) throw new Error("Save the job before preparing a resume.");
 
-    let requiredQualifications = entry.requiredQualifications;
-    let preferredQualifications = entry.preferredQualifications;
-    let jobDescription = entry.jobDescription;
-    try {
-      const scraped = await scrapeActiveJobPage();
-      if (scraped.jobDescription) {
-        requiredQualifications = scraped.requiredQualifications || scraped.jobDescription;
-        preferredQualifications = scraped.preferredQualifications;
-        jobDescription = scraped.jobDescription;
-        setFormField("requiredQualifications", requiredQualifications);
-        setFormField("preferredQualifications", preferredQualifications);
-        setFormField("jobDescription", jobDescription);
-      }
-    } catch {
-      // Use whatever was already captured/saved if the active tab is not scrapable.
-    }
-
+    // Do not re-scrape here. Capture already filled the form, and the resume
+    // page has "Scrape job page". Awaiting the inject used to hang on some
+    // boards so Prepare cleared the status and never opened a tab.
+    show("Opening resume prep…");
     const id = crypto.randomUUID();
     const key = `resume-prep:${id}`;
     const payload: ResumePrepPayload = {
@@ -309,9 +296,9 @@ async function init(): Promise<void> {
       company: entry.company,
       role: entry.role,
       url: entry.url,
-      requiredQualifications,
-      preferredQualifications,
-      jobDescription,
+      requiredQualifications: entry.requiredQualifications,
+      preferredQualifications: entry.preferredQualifications,
+      jobDescription: entry.jobDescription,
     };
     await chrome.storage.session.set({ [key]: payload });
     await chrome.tabs.create({ url: chrome.runtime.getURL(`resume.html#${id}`) });
