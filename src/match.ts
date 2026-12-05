@@ -501,10 +501,9 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     const employerIds = employersForSlot.map((row) => row.employerId);
     const idSet = new Set(employerIds.map(normalize));
     const slotBulletTotal = library.bullets.filter((bullet) => idSet.has(normalize(bullet.employerId))).length;
-    const approvedBullets = library.bullets.filter(
-      (bullet) => isApproved(bullet.status) && idSet.has(normalize(bullet.employerId)),
-    );
-    const ranked = approvedBullets
+    // Rank every slot bullet for the dropdown; only auto-select approved ones.
+    const ranked = library.bullets
+      .filter((bullet) => idSet.has(normalize(bullet.employerId)))
       .map((bullet) =>
         scoreBullet(
           bullet,
@@ -515,8 +514,15 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
           library.keywords,
         ),
       )
-      .sort((a, b) => b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId));
-    const selectedBullets = selectDistinctBullets(ranked, 3);
+      .sort((a, b) => {
+        const aOk = isApproved(a.bullet.status) ? 1 : 0;
+        const bOk = isApproved(b.bullet.status) ? 1 : 0;
+        return bOk - aOk || b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId);
+      });
+    const selectedBullets = selectDistinctBullets(
+      ranked.filter((row) => isApproved(row.bullet.status)),
+      3,
+    );
     let gap: string | undefined;
     if (employersForSlot.length === 0) {
       gap = `No employment rows matched aliases for ${slot.label}.`;
