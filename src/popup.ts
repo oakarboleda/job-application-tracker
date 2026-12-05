@@ -159,7 +159,7 @@ async function scrapeActiveJobPage(): Promise<CapturedJob> {
       target: { tabId },
       files: ["dist/job-scrape-inject.js"],
     });
-    const [result] = await chrome.scripting.executeScript({
+    const scrapePromise = chrome.scripting.executeScript({
       target: { tabId },
       func: async () => {
         const scrape = (
@@ -171,15 +171,44 @@ async function scrapeActiveJobPage(): Promise<CapturedJob> {
         return await scrape();
       },
     });
+    const timedOut = Symbol("scrape-timeout");
+    const raced = await Promise.race([
+      scrapePromise,
+      new Promise<typeof timedOut>((resolve) => {
+        // SPA hydration wait (~7s) + Readability; never leave Capture hung.
+        setTimeout(() => resolve(timedOut), 12000);
+      }),
+    ]);
+    if (raced === timedOut) {
+      throw new Error("Scrape timed out on this page. Paste the description or try a simpler tab.");
+    }
+    const [result] = raced;
     const captured = result?.result;
     if (!captured) throw new Error("No scrape result returned from the page.");
     return captured;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Open a job")) throw error;
+    if (error instanceof Error && error.message.startsWith("Scrape timed out")) throw error;
     throw new Error(
       "Chrome could not scrape this page. Open the posting in its own tab and try again.",
     );
   }
+}
+
+async function persistJob(entry: JobEntry): Promise<JobRecord> {
+  const saved = await getSavedJobs();
+  const sameUrl = saved.find((job) => job.url === entry.url);
+  if (editingId && sameUrl && sameUrl.id !== editingId) {
+    throw new Error("Another saved job already uses this URL.");
+  }
+  const id = editingId ?? sameUrl?.id ?? crypto.randomUUID();
+  const record: JobRecord = { ...entry, id };
+  const next = [record, ...saved.filter((job) => job.id !== id)];
+  await chrome.storage.local.set({ jobs: next });
+  jobs = next;
+  openJob(record);
+  renderJobs();
+  return record;
 }
 
 function bind(selector: string, eventName: string, handler: (event: Event) => unknown): void {
@@ -308,35 +337,37 @@ async function init(): Promise<void> {
   let coverLetterName = "";
 
   bind("#prepare-resume", "click", async () => {
-    const entry = readJobForm();
-    if (!entry.company || !entry.role || !entry.url) {
-      throw new Error("Save or open a job with company, role, and URL first.");
+    const button = requireElement<HTMLButtonElement>("#prepare-resume");
+    button.disabled = true;
+    try {
+      // Immediate feedback: bind() clears the status before this handler runs.
+      // Do not re-scrape here — inject hangs on some boards and used to make
+      // Prepare look dead (empty status, no tab). Use Scrape on the prep page.
+      show("Opening resume prep…");
+      const entry = readJobForm();
+      if (!entry.company || !entry.role || !entry.url) {
+        throw new Error("Enter company, role, and job URL first (or Capture a posting).");
+      }
+      entry.url = jobUrl(entry.url);
+      // Auto-save so Capture → Prepare works for new postings without a
+      // separate Save click (existing jobs already matched after Capture).
+      const record = await persistJob(entry);
+      const id = crypto.randomUUID();
+      const key = `resume-prep:${id}`;
+      const payload: ResumePrepPayload = {
+        jobId: record.id,
+        company: entry.company,
+        role: entry.role,
+        url: entry.url,
+        requiredQualifications: entry.requiredQualifications,
+        preferredQualifications: entry.preferredQualifications,
+        jobDescription: entry.jobDescription,
+      };
+      await chrome.storage.session.set({ [key]: payload });
+      await chrome.tabs.create({ url: chrome.runtime.getURL(`resume.html#${id}`) });
+    } finally {
+      button.disabled = false;
     }
-    entry.url = jobUrl(entry.url);
-    const saved = await getSavedJobs();
-    const existing = editingId
-      ? saved.find((job) => job.id === editingId)
-      : saved.find((job) => job.url === entry.url);
-    const jobId = existing?.id ?? editingId;
-    if (!jobId) throw new Error("Save the job before preparing a resume.");
-
-    // Do not re-scrape here. Capture already filled the form, and the resume
-    // page has "Scrape job page". Awaiting the inject used to hang on some
-    // boards so Prepare cleared the status and never opened a tab.
-    show("Opening resume prep…");
-    const id = crypto.randomUUID();
-    const key = `resume-prep:${id}`;
-    const payload: ResumePrepPayload = {
-      jobId,
-      company: entry.company,
-      role: entry.role,
-      url: entry.url,
-      requiredQualifications: entry.requiredQualifications,
-      preferredQualifications: entry.preferredQualifications,
-      jobDescription: entry.jobDescription,
-    };
-    await chrome.storage.session.set({ [key]: payload });
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`resume.html#${id}`) });
   });
   bind("#cover-letter", "click", async () => {
     const { company, role } = readJobForm();
@@ -393,18 +424,7 @@ ${signature}`;
       const entry = readJobForm();
       if (!entry.company || !entry.role) throw new Error("Enter a company and role.");
       entry.url = jobUrl(entry.url);
-      const saved = await getSavedJobs();
-      const sameUrl = saved.find((job) => job.url === entry.url);
-      if (editingId && sameUrl && sameUrl.id !== editingId) {
-        throw new Error("Another saved job already uses this URL.");
-      }
-      const id = editingId ?? sameUrl?.id ?? crypto.randomUUID();
-      const record: JobRecord = { ...entry, id };
-      const next = [record, ...saved.filter((job) => job.id !== id)];
-      await chrome.storage.local.set({ jobs: next });
-      jobs = next;
-      openJob(record);
-      renderJobs();
+      await persistJob(entry);
       show("Job saved.");
     } finally {
       submit.disabled = false;
