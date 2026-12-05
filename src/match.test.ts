@@ -221,6 +221,8 @@ test("required qualifications outrank preferred when ranking SAN bullets", () =>
     assert.ok(approvedRanked.some((row) => row.bullet.bulletId === id));
   }
   assert.ok(result.jdKeywords.some((keyword) => /react/i.test(keyword)));
+  assert.ok(result.matchedApprovedKeywords.some((keyword) => /react/i.test(keyword)));
+  assert.ok(!result.matchedApprovedKeywords.some((keyword) => /java/i.test(keyword)));
   assert.ok(result.canGenerate === false); // other employer slots lack 3 bullets
 });
 
@@ -236,6 +238,26 @@ test("description keywords select matching skills and summary focus", () => {
   assert.equal(result.selectedSummary?.summaryId, "sum1");
   assert.ok(result.skillScores.s1! > 0);
   assert.ok(result.warnings.some((line) => /Ranked and pre-selected 1 approved skill/.test(line)));
+});
+
+test("matchedApprovedKeywords only includes approved bank terms present in the JD", () => {
+  const library = sampleLibrary();
+  library.keywords.push({
+    id: "k3",
+    primaryKeyword: "GraphQL",
+    alternateTerminology: "",
+    category: "backend",
+    status: "Review",
+    source: "",
+  });
+  const result = buildMatch(library, {
+    requiredText: "React and GraphQL required",
+    preferredText: "",
+    jobDescription: "Looking for React and GraphQL experience.",
+    advertisedTitle: "Senior Software Engineer",
+  });
+  assert.deepEqual(result.matchedApprovedKeywords, ["React"]);
+  assert.ok(result.jdKeywords.some((keyword) => /graphql/i.test(keyword)));
 });
 
 test("skills whose names appear on the scraped page are pre-selected", () => {
@@ -476,5 +498,67 @@ test("employer aliases match exact IDs only", () => {
   assert.deepEqual(
     uhg.map((row) => row.employerId),
     ["UHG"],
+  );
+});
+
+test("SCC{number} matches numbered independent-project employer IDs", () => {
+  const employment = [
+    {
+      employerId: "SCC1",
+      company: "Side project",
+      originalTitle: "Builder",
+      start: "",
+      end: "",
+      location: "",
+      employmentType: "",
+      source: "",
+      status: "Approved",
+      documentation: "",
+      reviewNotes: "",
+    },
+    {
+      employerId: "SCC12",
+      company: "Another project",
+      originalTitle: "Builder",
+      start: "",
+      end: "",
+      location: "",
+      employmentType: "",
+      source: "",
+      status: "Approved",
+      documentation: "",
+      reviewNotes: "",
+    },
+    {
+      employerId: "SCC",
+      company: "Bare SCC",
+      originalTitle: "Builder",
+      start: "",
+      end: "",
+      location: "",
+      employmentType: "",
+      source: "",
+      status: "Approved",
+      documentation: "",
+      reviewNotes: "",
+    },
+    {
+      employerId: "SC23",
+      company: "Shared Creatives",
+      originalTitle: "Engineer",
+      start: "",
+      end: "",
+      location: "",
+      employmentType: "",
+      source: "",
+      status: "Approved",
+      documentation: "",
+      reviewNotes: "",
+    },
+  ];
+  const matched = findEmployersForAliases(employment, ["SCC{number}"]);
+  assert.deepEqual(
+    matched.map((row) => row.employerId),
+    ["SCC1", "SCC12"],
   );
 });

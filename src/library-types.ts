@@ -121,7 +121,7 @@ export const EMPLOYER_PLACEHOLDERS: ReadonlyArray<{
   { placeholder: "{{EXP_IT}}", employerAliases: ["IT"], label: "Irish Titan" },
   {
     placeholder: "{{EXP_INDEPENDENT_PROJECTS}}",
-    employerAliases: ["SCC"],
+    employerAliases: ["SCC{number}"],
     label: "Independent projects / SCC",
   },
 ];
