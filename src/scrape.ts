@@ -1,9 +1,12 @@
 import type { CapturedJob } from "./types.js";
 
+/** Section titles that map into Required qualifications in the popup. */
 const REQUIRED_HEADING =
-  /\b(required|requirements|minimum\s+qualifications?|must[\s-]have|what\s+you[’']?ll\s+need|basic\s+qualifications?|qualifications?)\b/i;
+  /^(?:what\s+we(?:['’]re|\s+are)\s+looking\s+for|who\s+we(?:['’]re|\s+are)\s+looking\s+for|what\s+you(?:['’]ll|\s+will)?\s+(?:need|bring|have)|what\s+you\s+bring|you(?:['’]ll|\s+will)?\s+(?:need|bring|have)|about\s+you|the\s+ideal\s+candidate|minimum\s+(?:qualifications?|requirements?)|basic\s+(?:qualifications?|requirements?)|required\s+(?:qualifications?|requirements?|skills?|experience)|key\s+(?:qualifications?|requirements?)|role\s+requirements?|job\s+requirements?|technical\s+(?:qualifications?|requirements?|skills?)|skills\s+(?:and|&)\s+(?:experience|qualifications?)|experience\s+(?:and|&)\s+(?:skills|qualifications?)|education\s+(?:and|&)\s+experience|must[\s-]haves?|requirements?|qualifications?)$/i;
+
+/** Section titles that map into Preferred qualifications in the popup. */
 const PREFERRED_HEADING =
-  /\b(preferred|nice\s+to\s+have|bonus|plus|desired|additional\s+qualifications?|good\s+to\s+have|what\s+would\s+be\s+nice)\b/i;
+  /^(?:preferred(?:\s+(?:qualifications?|requirements?|skills?))?|nice\s+to\s+haves?|bonus(?:\s+(?:qualifications?|points?|skills?))?|pluses?|desired(?:\s+(?:qualifications?|skills?))?|additional\s+(?:qualifications?|requirements?)|good\s+to\s+haves?|what\s+would\s+be\s+nice|even\s+better|extras?)$/i;
 
 export function htmlToPlainText(html: string): string {
   const withoutTags = html
@@ -11,6 +14,8 @@ export function htmlToPlainText(html: string): string {
     .replace(/<\s*\/\s*p\s*>/gi, "\n\n")
     .replace(/<\s*\/\s*li\s*>/gi, "\n")
     .replace(/<\s*li[^>]*>/gi, "• ")
+    // Keep headings on their own lines so splitJobDescription can find them.
+    .replace(/<\s*h[1-6][^>]*>/gi, "\n")
     .replace(/<\s*\/\s*h[1-6]\s*>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
   return normalizeScrapedText(decodeBasicEntities(withoutTags));
@@ -35,6 +40,25 @@ export function normalizeScrapedText(text: string): string {
     .trim();
 }
 
+function normalizeHeading(line: string): string {
+  return line
+    .trim()
+    .replace(/^[•\-*]+\s*/, "")
+    .replace(/[:.\s]+$/g, "")
+    .replace(/\s+/g, " ");
+}
+
+function isQualificationHeading(line: string): "required" | "preferred" | null {
+  const heading = normalizeHeading(line);
+  if (!heading || heading.length > 80) return null;
+  // Skip bullets / sentences that merely mention qualifications.
+  if (/^[•\-*]/.test(line.trim())) return null;
+  if (/\.\s+\S/.test(heading)) return null;
+  if (PREFERRED_HEADING.test(heading)) return "preferred";
+  if (REQUIRED_HEADING.test(heading)) return "required";
+  return null;
+}
+
 export function splitJobDescription(text: string): {
   requiredQualifications: string;
   preferredQualifications: string;
@@ -46,17 +70,14 @@ export function splitJobDescription(text: string): {
   }
 
   const lines = jobDescription.split("\n");
-  const sections: { heading: string; lines: string[] }[] = [{ heading: "", lines: [] }];
+  const sections: { kind: "required" | "preferred" | null; lines: string[] }[] = [
+    { kind: null, lines: [] },
+  ];
 
   for (const line of lines) {
-    const trimmed = line.trim();
-    const isQualHeading =
-      trimmed.length > 0 &&
-      trimmed.length <= 100 &&
-      (REQUIRED_HEADING.test(trimmed) || PREFERRED_HEADING.test(trimmed));
-
-    if (isQualHeading) {
-      sections.push({ heading: trimmed.replace(/:$/, ""), lines: [] });
+    const kind = isQualificationHeading(line);
+    if (kind) {
+      sections.push({ kind, lines: [] });
       continue;
     }
     sections[sections.length - 1]?.lines.push(line);
@@ -67,8 +88,8 @@ export function splitJobDescription(text: string): {
   for (const section of sections) {
     const body = normalizeScrapedText(section.lines.join("\n"));
     if (!body) continue;
-    if (PREFERRED_HEADING.test(section.heading)) preferredParts.push(body);
-    else if (REQUIRED_HEADING.test(section.heading)) requiredParts.push(body);
+    if (section.kind === "preferred") preferredParts.push(body);
+    else if (section.kind === "required") requiredParts.push(body);
   }
 
   return {

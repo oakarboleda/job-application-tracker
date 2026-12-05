@@ -38,6 +38,40 @@ Preferred qualifications:
   assert.match(split.preferredQualifications, /GraphQL/);
 });
 
+test("splitJobDescription recognizes common board section titles", () => {
+  const split = splitJobDescription(`About the role
+Build products.
+
+What We're Looking For
+• 5+ years of TypeScript
+• Strong system design
+
+Minimum qualifications
+• Bachelor's degree
+
+Qualifications
+• Experience with React
+
+Nice to have
+• GraphQL
+`);
+  assert.match(split.requiredQualifications, /TypeScript/);
+  assert.match(split.requiredQualifications, /Bachelor/);
+  assert.match(split.requiredQualifications, /React/);
+  assert.doesNotMatch(split.requiredQualifications, /GraphQL/);
+  assert.doesNotMatch(split.requiredQualifications, /About the role|Build products/);
+  assert.match(split.preferredQualifications, /GraphQL/);
+});
+
+test("htmlToPlainText keeps headings as their own lines for splitting", () => {
+  const text = htmlToPlainText(
+    "<p>Intro</p><h3>What We're Looking For</h3><ul><li>React</li></ul><h3>Nice to have</h3><ul><li>GraphQL</li></ul>",
+  );
+  const split = splitJobDescription(text);
+  assert.match(split.requiredQualifications, /React/);
+  assert.match(split.preferredQualifications, /GraphQL/);
+});
+
 test("buildCapturedJob marks json-ld source and cleans tracking params", () => {
   const captured = buildCapturedJob({
     posting: {

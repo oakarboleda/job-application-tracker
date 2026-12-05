@@ -467,8 +467,6 @@ export function buildPreviewText(library: ContentLibrary, selection: ResumeSelec
     "",
     "Skills",
     ...SKILL_PLACEHOLDERS.map((placeholder) => `${placeholder}: ${skills[placeholder] || "—"}`),
-    `{{SKILLS}}: ${allSelectedSkillsText(library, selection.skillIds) || "—"}`,
-    `{{KEYWORDS}}: ${selection.keywordsText || "—"}`,
     "",
   ];
   for (const slot of EMPLOYER_PLACEHOLDERS) {
