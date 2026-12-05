@@ -1,0 +1,440 @@
+import { copyDocToFolder, renameDriveFile } from "./drive.js";
+import { RESUME_SCOPES, googleFetch } from "./google-auth.js";
+import type { ContentLibrary, SkillPlaceholder } from "./library-types.js";
+import {
+  AMBIGUOUS_PLACEHOLDERS,
+  EMPLOYER_PLACEHOLDERS,
+  SKILL_CATEGORY_TO_PLACEHOLDER,
+  SKILL_PLACEHOLDERS,
+} from "./library-types.js";
+import { appendResumeHistory } from "./sheets.js";
+import {
+  buildResumeDocumentName,
+  chicagoDateParts,
+  createGenerationId,
+  formatVersionLabel,
+  nextVersionSequence,
+} from "./versioning.js";
+
+const docsOrigin = "https://docs.googleapis.com";
+
+export interface ResumeSelection {
+  company: string;
+  targetTitle: string;
+  jobPostingUrl: string;
+  titleText: string;
+  summaryText: string;
+  summaryId: string;
+  skillIds: string[];
+  /** placeholder -> exactly 3 approved bullet texts */
+  bulletsByPlaceholder: Record<string, string[]>;
+  /** placeholder -> exactly 3 approved bullet IDs */
+  bulletIdsByPlaceholder: Record<string, string[]>;
+  destinationFolderId: string;
+  generationId?: string;
+  versionLabel?: string;
+  documentId?: string;
+  documentUrl?: string;
+}
+
+export interface GeneratedResume {
+  generationId: string;
+  versionLabel: string;
+  documentId: string;
+  documentUrl: string;
+  historyLogged: boolean;
+}
+
+export class HistoryLogError extends Error {
+  readonly generationId: string;
+  readonly versionLabel: string;
+  readonly documentId: string;
+  readonly documentUrl: string;
+
+  constructor(
+    message: string,
+    details: {
+      generationId: string;
+      versionLabel: string;
+      documentId: string;
+      documentUrl: string;
+    },
+  ) {
+    super(message);
+    this.name = "HistoryLogError";
+    this.generationId = details.generationId;
+    this.versionLabel = details.versionLabel;
+    this.documentId = details.documentId;
+    this.documentUrl = details.documentUrl;
+  }
+}
+
+function skillsByPlaceholder(library: ContentLibrary, skillIds: string[]): Record<SkillPlaceholder, string> {
+  const selected = library.skills.filter((skill) => skillIds.includes(skill.skillId));
+  const buckets: Record<SkillPlaceholder, string[]> = {
+    "{{SKILLS_LANGUAGES}}": [],
+    "{{SKILLS_FRONTEND}}": [],
+    "{{SKILLS_BACKEND}}": [],
+    "{{SKILLS_DATA}}": [],
+    "{{SKILLS_QUALITY}}": [],
+  };
+
+  for (const skill of selected) {
+    const key = SKILL_CATEGORY_TO_PLACEHOLDER[skill.category.trim().toLowerCase()];
+    if (key) buckets[key].push(skill.skill);
+    else buckets["{{SKILLS_FRONTEND}}"].push(skill.skill);
+  }
+
+  const result = {} as Record<SkillPlaceholder, string>;
+  for (const placeholder of SKILL_PLACEHOLDERS) {
+    result[placeholder] = buckets[placeholder].join(", ");
+  }
+  return result;
+}
+
+function buildReplacements(library: ContentLibrary, selection: ResumeSelection): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  map.set("{{JOB_TITLE}}", [selection.titleText]);
+  map.set("{{PROFESSIONAL_SUMMARY}}", [selection.summaryText || ""]);
+
+  const skills = skillsByPlaceholder(library, selection.skillIds);
+  for (const placeholder of SKILL_PLACEHOLDERS) {
+    map.set(placeholder, [skills[placeholder]]);
+  }
+
+  for (const slot of EMPLOYER_PLACEHOLDERS) {
+    const bullets = selection.bulletsByPlaceholder[slot.placeholder] ?? [];
+    if (bullets.length !== 3) {
+      throw new Error(`${slot.label} must supply exactly 3 distinct bullets for template population.`);
+    }
+    map.set(slot.placeholder, bullets);
+  }
+
+  return map;
+}
+
+function extractText(content: unknown[]): string {
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const paragraph = (block as { paragraph?: { elements?: unknown[] } }).paragraph;
+    if (!paragraph?.elements) continue;
+    for (const element of paragraph.elements) {
+      if (!element || typeof element !== "object") continue;
+      const textRun = (element as { textRun?: { content?: string } }).textRun;
+      if (textRun?.content) parts.push(textRun.content);
+    }
+  }
+  return parts.join("");
+}
+
+interface TextRunLocation {
+  startIndex: number;
+  endIndex: number;
+  text: string;
+}
+
+function collectTextRuns(content: unknown[]): TextRunLocation[] {
+  const runs: TextRunLocation[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const paragraph = (block as { paragraph?: { elements?: unknown[] } }).paragraph;
+    if (!paragraph?.elements) continue;
+    for (const element of paragraph.elements) {
+      if (!element || typeof element !== "object") continue;
+      const typed = element as {
+        startIndex?: number;
+        endIndex?: number;
+        textRun?: { content?: string };
+      };
+      if (typed.textRun?.content != null && typed.startIndex != null && typed.endIndex != null) {
+        runs.push({
+          startIndex: typed.startIndex,
+          endIndex: typed.endIndex,
+          text: typed.textRun.content,
+        });
+      }
+    }
+  }
+  return runs;
+}
+
+function findPlaceholderRanges(
+  runs: TextRunLocation[],
+  placeholder: string,
+): { startIndex: number; endIndex: number }[] {
+  const full = runs.map((run) => run.text).join("");
+  const docIndexAt: number[] = [];
+  for (const run of runs) {
+    for (let i = 0; i < run.text.length; i += 1) {
+      docIndexAt.push(run.startIndex + i);
+    }
+  }
+
+  const ranges: { startIndex: number; endIndex: number }[] = [];
+  let searchFrom = 0;
+  while (true) {
+    const found = full.indexOf(placeholder, searchFrom);
+    if (found < 0) break;
+    const start = docIndexAt[found];
+    const endChar = docIndexAt[found + placeholder.length - 1];
+    if (start == null || endChar == null) {
+      throw new Error(`Could not map placeholder ${placeholder} to document indices.`);
+    }
+    ranges.push({ startIndex: start, endIndex: endChar + 1 });
+    searchFrom = found + placeholder.length;
+  }
+  return ranges;
+}
+
+export function validateTemplateText(text: string): void {
+  for (const placeholder of AMBIGUOUS_PLACEHOLDERS) {
+    if (text.includes(placeholder)) {
+      throw new Error(
+        `Template uses ambiguous placeholder ${placeholder}. Separate it before generating resumes.`,
+      );
+    }
+  }
+}
+
+/** Pure helper for tests: assign distinct values to repeated identical placeholders. */
+export function assignDistinctReplacements(
+  templateText: string,
+  placeholder: string,
+  values: string[],
+): string[] {
+  validateTemplateText(templateText);
+  let count = 0;
+  let index = 0;
+  while (true) {
+    const found = templateText.indexOf(placeholder, index);
+    if (found < 0) break;
+    count += 1;
+    index = found + placeholder.length;
+  }
+  if (count === 0) return [];
+  if (values.length === 1) return Array.from({ length: count }, () => values[0] ?? "");
+  if (values.length !== count) {
+    throw new Error(
+      `Placeholder ${placeholder} appears ${count} time(s) but ${values.length} replacement(s) were provided.`,
+    );
+  }
+  if (new Set(values).size !== values.length) {
+    throw new Error(`Replacements for ${placeholder} must be distinct.`);
+  }
+  return values;
+}
+
+async function readDocumentText(documentId: string): Promise<string> {
+  const doc = await googleFetch<{ body?: { content?: unknown[] } }>(
+    RESUME_SCOPES,
+    `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}`,
+  );
+  return extractText(doc.body?.content ?? []);
+}
+
+async function applyReplacements(documentId: string, replacements: Map<string, string[]>): Promise<void> {
+  const doc = await googleFetch<{ body?: { content?: unknown[] } }>(
+    RESUME_SCOPES,
+    `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}`,
+  );
+  const content = doc.body?.content ?? [];
+  validateTemplateText(extractText(content));
+
+  const runs = collectTextRuns(content);
+  type DeleteInsert = {
+    deleteContentRange?: { range: { startIndex: number; endIndex: number } };
+    insertText?: { location: { index: number }; text: string };
+  };
+  const requests: DeleteInsert[] = [];
+  const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
+
+  for (const [placeholder, values] of replacements) {
+    const ranges = findPlaceholderRanges(runs, placeholder);
+    if (ranges.length === 0) {
+      if (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_")) {
+        throw new Error(`Template is missing required placeholder ${placeholder}.`);
+      }
+      continue;
+    }
+
+    const finalValues = assignDistinctReplacements(
+      placeholder.repeat(ranges.length),
+      placeholder,
+      values.length === 1 ? values : values,
+    );
+
+    ranges.forEach((range, index) => {
+      jobs.push({ ...range, value: finalValues[index] ?? "" });
+    });
+  }
+
+  jobs.sort((a, b) => b.startIndex - a.startIndex);
+  for (const job of jobs) {
+    requests.push({
+      deleteContentRange: { range: { startIndex: job.startIndex, endIndex: job.endIndex } },
+    });
+    requests.push({
+      insertText: { location: { index: job.startIndex }, text: job.value },
+    });
+  }
+
+  if (requests.length === 0) {
+    throw new Error("No template placeholders were replaced.");
+  }
+
+  await googleFetch(RESUME_SCOPES, `${docsOrigin}/v1/documents/${encodeURIComponent(documentId)}:batchUpdate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requests }),
+  });
+
+  const after = await readDocumentText(documentId);
+  const leftover = [...after.matchAll(/\{\{[A-Z0-9_]+\}\}/g)].map((match) => match[0]);
+  const unsupported = leftover.filter(
+    (token) =>
+      token === "{{JOB_TITLE}}" ||
+      token === "{{PROFESSIONAL_SUMMARY}}" ||
+      token.startsWith("{{SKILLS_") ||
+      token.startsWith("{{EXP_"),
+  );
+  if (unsupported.length) {
+    throw new Error(`Unresolved placeholders remain: ${[...new Set(unsupported)].join(", ")}.`);
+  }
+}
+
+export function buildPreviewText(library: ContentLibrary, selection: ResumeSelection): string {
+  const skills = skillsByPlaceholder(library, selection.skillIds);
+  const lines = [
+    selection.titleText,
+    "",
+    selection.summaryText || "[No approved summary selected]",
+    "",
+    "Skills",
+    ...SKILL_PLACEHOLDERS.map((placeholder) => `${placeholder}: ${skills[placeholder] || "—"}`),
+    "",
+  ];
+  for (const slot of EMPLOYER_PLACEHOLDERS) {
+    lines.push(slot.label);
+    const bullets = selection.bulletsByPlaceholder[slot.placeholder] ?? [];
+    for (const bullet of bullets) lines.push(`• ${bullet}`);
+    if (bullets.length < 3) lines.push(`[Need ${3 - bullets.length} more approved bullet(s)]`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+function historyPayload(
+  selection: ResumeSelection,
+  generationId: string,
+  versionLabel: string,
+  documentUrl: string,
+  ymd: string,
+  retry = false,
+) {
+  const bulletIds = Object.entries(selection.bulletIdsByPlaceholder)
+    .flatMap(([, ids]) => ids)
+    .join(", ");
+  return {
+    resumeId: generationId,
+    company: selection.company,
+    targetTitle: selection.targetTitle,
+    date: ymd,
+    document: documentUrl,
+    selectedSkillIds: selection.skillIds.join(", "),
+    selectedBulletIds: bulletIds,
+    summaryId: selection.summaryId,
+    jobPostingUrl: selection.jobPostingUrl,
+    status: "Generated",
+    notes: `version=${versionLabel}; folder=${selection.destinationFolderId}${retry ? "; history-retry=1" : ""}`,
+  };
+}
+
+export async function generateResumeDocument(options: {
+  library: ContentLibrary;
+  spreadsheetId: string;
+  templateDocId: string;
+  selection: ResumeSelection;
+  existingLabels: string[];
+}): Promise<GeneratedResume> {
+  const { library, spreadsheetId, templateDocId, selection, existingLabels } = options;
+  if (!templateDocId.trim()) throw new Error("Set the master Docs template ID in Profile settings.");
+  if (!selection.destinationFolderId.trim()) {
+    throw new Error("Choose an explicit destination folder before saving.");
+  }
+
+  const { ymd } = chicagoDateParts();
+  const generationId = selection.generationId ?? createGenerationId();
+  const versionLabel =
+    selection.versionLabel ?? formatVersionLabel(ymd, nextVersionSequence(existingLabels, ymd));
+  const documentName = buildResumeDocumentName(selection.company, selection.targetTitle, versionLabel);
+
+  let documentId = selection.documentId;
+  let documentUrl = selection.documentUrl;
+
+  if (!documentId || !documentUrl) {
+    try {
+      const copied = await copyDocToFolder(templateDocId, selection.destinationFolderId, documentName);
+      documentId = copied.id;
+      documentUrl = copied.url;
+    } catch (error) {
+      throw new Error(
+        error instanceof Error
+          ? `Could not copy the resume template: ${error.message}`
+          : "Could not copy the resume template.",
+      );
+    }
+
+    try {
+      await applyReplacements(documentId, buildReplacements(library, selection));
+    } catch (error) {
+      try {
+        await renameDriveFile(documentId, `INCOMPLETE — ${documentName}`);
+      } catch {
+        // Leave the incomplete copy; never alter the source template.
+      }
+      throw new Error(
+        error instanceof Error
+          ? `Resume copy ${documentId} is incomplete: ${error.message}`
+          : `Resume copy ${documentId} is incomplete.`,
+      );
+    }
+  }
+
+  try {
+    await appendResumeHistory(
+      spreadsheetId,
+      historyPayload(selection, generationId, versionLabel, documentUrl, ymd),
+    );
+    return { generationId, versionLabel, documentId, documentUrl, historyLogged: true };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "History logging failed.";
+    throw new HistoryLogError(`Resume saved but history logging failed: ${reason}`, {
+      generationId,
+      versionLabel,
+      documentId,
+      documentUrl,
+    });
+  }
+}
+
+export async function retryResumeHistory(options: {
+  spreadsheetId: string;
+  selection: ResumeSelection;
+  generationId: string;
+  versionLabel: string;
+  documentUrl: string;
+}): Promise<void> {
+  const { ymd } = chicagoDateParts();
+  await appendResumeHistory(
+    options.spreadsheetId,
+    historyPayload(
+      options.selection,
+      options.generationId,
+      options.versionLabel,
+      options.documentUrl,
+      ymd,
+      true,
+    ),
+  );
+}

@@ -21,8 +21,12 @@
   <label>Required qualifications<textarea name="requiredQualifications" rows="4" placeholder="From JSON-LD or Readability scrape"></textarea></label>
   <label>Preferred qualifications<textarea name="preferredQualifications" rows="3" placeholder="From scrape when headings exist"></textarea></label>
   <label>Full job description<textarea name="jobDescription" rows="4" placeholder="Scraped posting text"></textarea></label>
-  <label>Resume version used<input name="resumeVersion" placeholder="e.g. Senior React v3"></label>
-  <p><button id="cover-letter" type="button">Generate cover letter</button></p>
+  <label>Resume version used<input name="resumeVersion" placeholder="e.g. v2026.12.04.1"></label>
+  <label>Resume Drive URL<input name="resumeUrl" type="url" placeholder="Filled after Prepare resume"></label>
+  <p class="actions">
+    <button id="prepare-resume" type="button">Prepare resume</button>
+    <button id="cover-letter" type="button">Generate cover letter</button>
+  </p>
   <div class="actions"><button class="primary" type="submit">Save job</button><button id="clear" type="button">New job</button></div>
 </form>
 <section aria-labelledby="saved-heading">

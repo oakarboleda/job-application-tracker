@@ -14,8 +14,9 @@ body {
   width: 390px;
 }
 
-.profile {
-  max-width: 540px;
+.profile,
+.resume {
+  max-width: 720px;
   margin: 24px auto;
 }
 
@@ -65,17 +66,89 @@ textarea {
   padding: 7px 9px;
 }
 
-input,
-select {
-  min-width: 0;
-  font-weight: 400;
-}
-
 textarea {
   width: 100%;
   box-sizing: border-box;
   font-weight: 400;
   resize: vertical;
+}
+
+fieldset {
+  border: 1px solid #ccd7d8;
+  border-radius: 7px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+}
+
+legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+fieldset > label {
+  font-weight: 400;
+}
+
+.skill-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.skill-list label {
+  font-weight: 400;
+}
+
+.warnings {
+  color: #8a2b12;
+}
+
+.settings {
+  margin-top: 28px;
+  padding-top: 8px;
+}
+
+.picker-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ccd7d8;
+}
+
+.picker-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.picker-value {
+  margin: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.picker-path {
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.drive-list {
+  max-height: 280px;
+  margin: 0 0 12px;
+}
+
+#drive-picker {
+  width: min(520px, 92vw);
+}
+
+input,
+select {
+  min-width: 0;
+  font-weight: 400;
 }
 
 button {
@@ -129,6 +202,13 @@ ul {
   margin: 0;
   max-height: 150px;
   overflow: auto;
+}
+
+.warnings ul {
+  max-height: none;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
 }
 
 li {
