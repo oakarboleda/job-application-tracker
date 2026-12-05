@@ -249,7 +249,7 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
   const requests: DeleteInsert[] = [];
   const jobs: { startIndex: number; endIndex: number; value: string }[] = [];
 
-  for (const [placeholder, values] of replacements) {
+  for (const [placeholder, values] of Array.from(replacements.entries())) {
     const ranges = findPlaceholderRanges(runs, placeholder);
     if (ranges.length === 0) {
       if (placeholder === "{{JOB_TITLE}}" || placeholder.startsWith("{{EXP_")) {
@@ -290,7 +290,7 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
   });
 
   const after = await readDocumentText(documentId);
-  const leftover = [...after.matchAll(/\{\{[A-Z0-9_]+\}\}/g)].map((match) => match[0]);
+  const leftover = Array.from(after.matchAll(/\{\{[A-Z0-9_]+\}\}/g)).map((match) => match[0]);
   const unsupported = leftover.filter(
     (token) =>
       token === "{{JOB_TITLE}}" ||
@@ -299,7 +299,7 @@ async function applyReplacements(documentId: string, replacements: Map<string, s
       token.startsWith("{{EXP_"),
   );
   if (unsupported.length) {
-    throw new Error(`Unresolved placeholders remain: ${[...new Set(unsupported)].join(", ")}.`);
+    throw new Error(`Unresolved placeholders remain: ${Array.from(new Set(unsupported)).join(", ")}.`);
   }
 }
 
