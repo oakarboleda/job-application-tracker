@@ -4,6 +4,7 @@ import {
   assignDistinctReplacements,
   buildFormatPreservingReplacementRequests,
   buildReplacements,
+  buildTemplateReplacementRequests,
   flattenDocumentTabs,
   sanitizeReplacementText,
   validateTemplateText,
@@ -99,10 +100,27 @@ test("format-preserving requests insert after the placeholder then delete it", (
   ]);
 });
 
-test("buildReplacements fills skills and keyword placeholders from the library selection", () => {
+test("buildReplacements fills the five skill categories and does not add keywords separately", () => {
   const library: ContentLibrary = {
     jobTitles: [],
-    keywords: [],
+    keywords: [
+      {
+        id: "k1",
+        primaryKeyword: "React",
+        alternateTerminology: "",
+        category: "Frontend",
+        status: "Approved",
+        source: "",
+      },
+      {
+        id: "k2",
+        primaryKeyword: "TypeScript",
+        alternateTerminology: "TS",
+        category: "Languages",
+        status: "Approved",
+        source: "",
+      },
+    ],
     skills: [
       {
         skillId: "s1",
@@ -159,8 +177,8 @@ test("buildReplacements fills skills and keyword placeholders from the library s
   assert.match(frontend, /React Native/);
   assert.doesNotMatch(frontend, /React, React,/);
   assert.equal(replacements.get("{{SKILLS}}")?.[0], "TypeScript, React");
-  assert.equal(replacements.get("{{KEYWORDS}}")?.[0], "React, TypeScript");
-  assert.equal(replacements.get("{{MATCHED_KEYWORDS}}")?.[0], "React, TypeScript");
+  assert.equal(replacements.get("{{KEYWORDS}}")?.[0], "");
+  assert.equal(replacements.get("{{MATCHED_KEYWORDS}}")?.[0], "");
 });
 
 test("mergeSkillsWithoutDuplicates keeps baseline wording and skips sheet duplicates", async () => {
@@ -170,4 +188,44 @@ test("mergeSkillsWithoutDuplicates keeps baseline wording and skips sheet duplic
     ["TypeScript", "JavaScript", "Vue"],
   );
   assert.deepEqual(merged, ["TypeScript", "JavaScript (ES6+)", "React", "Vue"]);
+});
+
+test("fills selected keywords and distinct bullet slots without shifting their original positions", () => {
+  const original = "{{JOB_TITLE}}\n{{KEYWORDS}}\n{{EXP_SAN}}\n{{EXP_SAN}}\n";
+  const secondTab = "{{EXP_SAN}}\n";
+  const makeTab = (tabId: string, content: string) => ({
+    tabId,
+    content: [{ paragraph: { elements: [{ startIndex: 1, endIndex: 1 + content.length, textRun: { content } }] } }],
+  });
+  const requests = buildTemplateReplacementRequests(
+    [makeTab("main", original), makeTab("other", secondTab)],
+    new Map([
+      ["{{JOB_TITLE}}", ["Senior Software Engineer"]],
+      ["{{KEYWORDS}}", ["TypeScript, React"]],
+      ["{{EXP_SAN}}", ["First bullet", "Second bullet", "Third bullet"]],
+    ]),
+  );
+
+  const textByTab = new Map([["main", original], ["other", secondTab]]);
+  for (const request of requests) {
+    if (request.insertText) {
+      const { location, text } = request.insertText;
+      const current = textByTab.get(location.tabId ?? "") ?? "";
+      const offset = location.index - 1;
+      textByTab.set(location.tabId ?? "", current.slice(0, offset) + text + current.slice(offset));
+    }
+    if (request.deleteContentRange) {
+      const { range } = request.deleteContentRange;
+      const current = textByTab.get(range.tabId ?? "") ?? "";
+      textByTab.set(range.tabId ?? "", current.slice(0, range.startIndex - 1) + current.slice(range.endIndex - 1));
+    }
+    if (request.replaceAllText) {
+      const { containsText, replaceText } = request.replaceAllText;
+      for (const [tab, current] of textByTab) {
+        textByTab.set(tab, current.replaceAll(containsText.text, replaceText));
+      }
+    }
+  }
+  assert.equal(textByTab.get("main"), "Senior Software Engineer\nTypeScript, React\nFirst bullet\nSecond bullet\n");
+  assert.equal(textByTab.get("other"), "Third bullet\n");
 });

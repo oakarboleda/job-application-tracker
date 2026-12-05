@@ -100,7 +100,14 @@ export async function googleFetch<T>(
     throw new Error("Google authorization expired. Try again.");
   }
   if (!response.ok) {
-    throw new Error(`Google API request failed (HTTP ${response.status}).`);
+    const fallback = `Google API request failed (HTTP ${response.status}).`;
+    const payload = (await response.json().catch(() => undefined)) as
+      | { error?: { message?: unknown } }
+      | undefined;
+    const message = payload?.error?.message;
+    throw new Error(typeof message === "string" && message.trim()
+      ? `${fallback} ${message.trim()}`
+      : fallback);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
