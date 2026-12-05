@@ -111,7 +111,12 @@ function currentSelection(): ResumeSelection {
     summaryText: summary?.summary || "",
     summaryId: summaryId || "",
     skillIds,
-    keywordsText: (match.matchedApprovedKeywords ?? []).join(", "),
+    keywordsText: Array.from(
+      matchedKeywordsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
+    )
+      .map((input) => input.dataset.label || input.value)
+      .filter(Boolean)
+      .join(", "),
     bulletsByPlaceholder,
     bulletIdsByPlaceholder,
     destinationFolderId: "",
@@ -235,18 +240,29 @@ function renderMatch(): void {
   }
 
   matchedKeywordsEl.replaceChildren();
-  const matchedKeywords = currentMatch.matchedApprovedKeywords ?? [];
-  if (matchedKeywords.length === 0) {
+  delete matchedKeywordsEl.dataset.empty;
+  const keywordCandidates = currentMatch.keywordCandidates ?? [];
+  const selectedKeywordSet = new Set(currentMatch.selectedKeywordIds ?? []);
+  if (keywordCandidates.length === 0) {
     matchedKeywordsEl.dataset.empty = "true";
-    matchedKeywordsEl.textContent = "No approved keywords matched the job description.";
+    matchedKeywordsEl.textContent =
+      "No keyword-bank terms matched the job description. Add bank terms or paste more of the posting.";
   } else {
-    delete matchedKeywordsEl.dataset.empty;
-    for (const keyword of matchedKeywords) {
-      const chip = document.createElement("span");
-      chip.className = "keyword-chip";
-      chip.setAttribute("role", "listitem");
-      chip.textContent = keyword;
-      matchedKeywordsEl.append(chip);
+    for (const candidate of keywordCandidates) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = candidate.keywordId;
+      input.dataset.label = candidate.label;
+      const auto = selectedKeywordSet.has(candidate.keywordId);
+      input.checked = auto;
+      const evidenceNote = candidate.hasEvidence ? " · evidenced" : " · no approved evidence yet";
+      const autoNote = auto ? " · auto-selected" : "";
+      label.append(
+        input,
+        document.createTextNode(` ${candidate.label}${evidenceNote}${autoNote}`),
+      );
+      matchedKeywordsEl.append(label);
     }
   }
 
@@ -535,6 +551,50 @@ async function init(): Promise<void> {
           jobDescription: payload!.jobDescription,
           advertisedTitle: payload!.role,
         });
+        // #region agent log
+        {
+          const keywordStatusCounts: Record<string, number> = {};
+          for (const row of library.keywords) {
+            const key = (row.status || "(empty)").trim().toLowerCase() || "(empty)";
+            keywordStatusCounts[key] = (keywordStatusCounts[key] ?? 0) + 1;
+          }
+          const skillVerifiedCounts: Record<string, number> = {};
+          for (const row of library.skills) {
+            const key = (row.verified || "(empty)").trim().toLowerCase() || "(empty)";
+            skillVerifiedCounts[key] = (skillVerifiedCounts[key] ?? 0) + 1;
+          }
+          fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+            body: JSON.stringify({
+              sessionId: "6eaaf0",
+              runId: "pre-fix",
+              hypothesisId: "H6_H7_H9",
+              location: "resume.ts:load-library",
+              message: "match + sheet approval distributions",
+              data: {
+                approvedSkills: match.approvedSkills.length,
+                selectedSkillIds: match.selectedSkillIds,
+                jdKeywordCount: match.jdKeywords.length,
+                jdKeywordsSample: match.jdKeywords.slice(0, 12),
+                matchedApprovedKeywordCount: match.matchedApprovedKeywords.length,
+                matchedApprovedKeywordsSample: match.matchedApprovedKeywords.slice(0, 12),
+                keywordCandidateCount: match.keywordCandidates.length,
+                selectedKeywordIds: match.selectedKeywordIds,
+                evidencedKeywordCount: match.keywordCandidates.filter((row) => row.hasEvidence).length,
+                keywordStatusCounts,
+                skillVerifiedCounts,
+                keywordPrimarySample: library.keywords.slice(0, 15).map((row) => row.primaryKeyword),
+                requiredPreview: requiredInput.value.slice(0, 240),
+                requiredLen: requiredInput.value.length,
+                preferredLen: preferredInput.value.length,
+                jobDescriptionLen: payload?.jobDescription?.length ?? 0,
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+        }
+        // #endregion
         renderMatch();
         const approvedTitles = match.approvedTitles.length;
         const approvedSummaries = match.approvedSummaries.length;
@@ -621,6 +681,42 @@ async function init(): Promise<void> {
           resumeSettings.defaultOutputFolderId,
           resumeSettings.sourceFolderId,
         );
+        // #region agent log
+        {
+          const domChecked = Array.from(
+            skillsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
+          ).map((input) => input.value);
+          const domTotal = skillsEl.querySelectorAll("input[type=checkbox]").length;
+          fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
+            body: JSON.stringify({
+              sessionId: "6eaaf0",
+              runId: "pre-fix",
+              hypothesisId: "H2_H3_H8",
+              location: "resume.ts:save",
+              message: "selection skills/keywords before generate",
+              data: {
+                skillIds: selection.skillIds,
+                skillCount: selection.skillIds.length,
+                domChecked,
+                domCheckedCount: domChecked.length,
+                domTotalCheckboxes: domTotal,
+                keywordsText: selection.keywordsText,
+                keywordsEmpty: !selection.keywordsText,
+                templateDocId: resumeSettings.templateDocId,
+                librarySkillCount: library.skills.length,
+                matchSelectedSkillIds: match?.selectedSkillIds ?? [],
+                matchedApprovedKeywordCount: match?.matchedApprovedKeywords?.length ?? 0,
+                selectedKeywordIds: match?.selectedKeywordIds ?? [],
+                keywordsTextLen: selection.keywordsText.length,
+                jdKeywordCount: match?.jdKeywords?.length ?? 0,
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+        }
+        // #endregion
         const revalidation = validateSelection(library, {
           titleId: titleSelect.value || undefined,
           summaryId: summarySelect.value || undefined,

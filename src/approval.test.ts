@@ -13,6 +13,8 @@ test("approval fails closed for non-approved states", () => {
     "Not approved",
     "pending",
     "no",
+    "false",
+    "FALSE",
   ]) {
     assert.equal(isApproved(value), false, value);
   }
@@ -23,4 +25,10 @@ test("approval accepts explicit Yes and Approved", () => {
   assert.equal(isApproved("yes"), true);
   assert.equal(isApproved("Approved"), true);
   assert.equal(isApproved(" approved "), true);
+});
+
+test("approval accepts Google Sheets checkbox TRUE", () => {
+  assert.equal(isApproved("true"), true);
+  assert.equal(isApproved("TRUE"), true);
+  assert.equal(isApproved(" True "), true);
 });

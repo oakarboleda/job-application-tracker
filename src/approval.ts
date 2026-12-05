@@ -1,9 +1,15 @@
 /** Explicit accepted approval values. Everything else fails closed. */
-const APPROVED_VALUES = new Set(["yes", "approved"]);
+const APPROVED_VALUES = new Set([
+  "yes",
+  "approved",
+  // Google Sheets checkbox columns often export as "TRUE"/"true".
+  "true",
+]);
 
 /**
  * Fail-closed approval check.
- * "Review", "Draft", "Source-supported", "Approval pending", "Not approved", and empty never pass.
+ * "Review", "Draft", "Source-supported", "Approval pending", "Not approved",
+ * "false", and empty never pass.
  */
 export function isApproved(value: string | undefined | null): boolean {
   if (value == null) return false;
