@@ -301,6 +301,30 @@ test("draft skills and titles never pass", () => {
   assert.ok(!result.approvedSkills.some((row) => row.skillId === "s2"));
 });
 
+test("unapproved bullets still appear as ranked candidates", () => {
+  const library = sampleLibrary();
+  library.bullets.push({
+    bulletId: "b-review",
+    employerId: "SAN",
+    existingBullet: "Draft React rewrite still under review.",
+    status: "Review — source statement; not approved",
+    metricsOutcomes: "",
+    source: "",
+    sourceLocation: "",
+    documentation: "",
+    reviewNotes: "",
+  });
+  const result = buildMatch(library, {
+    requiredText: "React",
+    preferredText: "",
+    advertisedTitle: "Senior Software Engineer",
+  });
+  const san = result.employers.find((row) => row.placeholder === "{{EXP_SAN}}");
+  assert.ok(san);
+  assert.ok(san.candidates.some((row) => row.bullet.bulletId === "b-review"));
+  assert.ok(!san.selectedBullets.some((row) => row.bulletId === "b-review"));
+});
+
 test("employer aliases match exact IDs only", () => {
   const library = sampleLibrary();
   const st = findEmployersForAliases(library.employment, ["ST"]);

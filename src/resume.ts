@@ -189,32 +189,53 @@ function fillSelect(
   if (selected) select.value = selected;
 }
 
+function approvalTag(value: string | undefined | null): string {
+  return isApproved(value) ? "" : "[Not approved] ";
+}
+
 function renderMatch(): void {
   if (!library || !match || !payload) return;
   selectionSection.hidden = false;
 
+  // Show all library rows so dropdowns are never mysteriously empty; save still
+  // requires Yes/Approved via validateSelection.
   fillSelect(
     titleSelect,
-    match.approvedTitles.map((row) => ({ value: row.id, label: row.jobTitle })),
+    library.jobTitles.map((row) => ({
+      value: row.id,
+      label: `${approvalTag(row.approved)}${row.jobTitle}`,
+    })),
     match.selectedTitle?.id,
   );
   fillSelect(
     summarySelect,
-    match.approvedSummaries.map((row) => ({
+    library.summaries.map((row) => ({
       value: row.summaryId,
-      label: row.focus ? `${row.focus}: ${row.summary.slice(0, 80)}` : row.summary.slice(0, 100),
+      label: `${approvalTag(row.status)}${
+        row.focus ? `${row.focus}: ${row.summary.slice(0, 80)}` : row.summary.slice(0, 100)
+      }`,
     })),
     match.selectedSummary?.summaryId,
   );
 
   skillsEl.replaceChildren();
-  for (const skill of match.approvedSkills) {
+  const skillRows = [...library.skills].sort((a, b) => {
+    const aOk = isApproved(a.verified) ? 1 : 0;
+    const bOk = isApproved(b.verified) ? 1 : 0;
+    return bOk - aOk || a.skill.localeCompare(b.skill);
+  });
+  for (const skill of skillRows) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
     input.value = skill.skillId;
     input.checked = match.selectedSkillIds.includes(skill.skillId);
-    label.append(input, document.createTextNode(` ${skill.skill} (${skill.category || "uncategorized"})`));
+    label.append(
+      input,
+      document.createTextNode(
+        ` ${approvalTag(skill.verified)}${skill.skill} (${skill.category || "uncategorized"})`,
+      ),
+    );
     skillsEl.append(label);
   }
 
@@ -230,6 +251,14 @@ function renderMatch(): void {
       gap.textContent = employer.gap;
       fieldset.append(gap);
     }
+    if (employer.candidates.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "warnings";
+      empty.textContent = employer.employerIds.length
+        ? `No bullets in the library for employer ID(s) ${employer.employerIds.join(", ")}.`
+        : "No employment row matched this template slot.";
+      fieldset.append(empty);
+    }
     for (let index = 0; index < 3; index += 1) {
       const label = document.createElement("label");
       label.textContent = `Bullet ${index + 1}`;
@@ -237,7 +266,9 @@ function renderMatch(): void {
       select.dataset.placeholder = employer.placeholder;
       const empty = document.createElement("option");
       empty.value = "";
-      empty.textContent = "Select approved bullet…";
+      empty.textContent = employer.candidates.length
+        ? "Select bullet…"
+        : "No bullets available…";
       select.append(empty);
       for (const candidate of employer.candidates) {
         const option = document.createElement("option");
@@ -247,8 +278,14 @@ function renderMatch(): void {
           ...candidate.matchedPreferred,
           ...candidate.matchedDescription,
         ].slice(0, 4);
-        const reason = hits.length ? ` [score ${candidate.score}: ${hits.join(", ")}]` : ` [score ${candidate.score}]`;
-        option.textContent = `${reason} ${candidate.bullet.existingBullet}`.slice(0, 180);
+        const reason = hits.length
+          ? ` [score ${candidate.score}: ${hits.join(", ")}]`
+          : ` [score ${candidate.score}]`;
+        option.textContent =
+          `${approvalTag(candidate.bullet.status)}${reason} ${candidate.bullet.existingBullet}`.slice(
+            0,
+            180,
+          );
         select.append(option);
       }
       const preselected = employer.selectedBullets[index];
@@ -356,18 +393,22 @@ async function init(): Promise<void> {
         });
         const scrapePromise = chrome.scripting.executeScript({
           target: { tabId: matched.id },
-          func: () => {
-            const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
-              .__jatScrapeJobPage;
+          func: async () => {
+            const scrape = (
+              globalThis as unknown as {
+                __jatScrapeJobPage?: () => CapturedJob | Promise<CapturedJob>;
+              }
+            ).__jatScrapeJobPage;
             if (typeof scrape !== "function") return null;
-            return scrape();
+            return await scrape();
           },
         });
         const timedOut = Symbol("scrape-timeout");
         const raced = await Promise.race([
           scrapePromise,
           new Promise<typeof timedOut>((resolve) => {
-            setTimeout(() => resolve(timedOut), 8000);
+            // Allow SPA hydration wait inside scrapeJobPage (~7s) plus overhead.
+            setTimeout(() => resolve(timedOut), 12000);
           }),
         ]);
         if (raced === timedOut) {

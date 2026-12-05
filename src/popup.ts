@@ -129,11 +129,14 @@ async function scrapeActiveJobPage(): Promise<CapturedJob> {
     });
     const [result] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: () => {
-        const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
-          .__jatScrapeJobPage;
+      func: async () => {
+        const scrape = (
+          globalThis as unknown as {
+            __jatScrapeJobPage?: () => CapturedJob | Promise<CapturedJob>;
+          }
+        ).__jatScrapeJobPage;
         if (typeof scrape !== "function") return null;
-        return scrape();
+        return await scrape();
       },
     });
     const captured = result?.result;
