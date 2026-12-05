@@ -179,21 +179,32 @@ function renderMatch(): void {
   );
 
   skillsEl.replaceChildren();
+  const currentMatch = match;
+  const selectedSkillSet = new Set(currentMatch.selectedSkillIds);
   const skillRows = [...library.skills].sort((a, b) => {
+    const aSelected = selectedSkillSet.has(a.skillId) ? 1 : 0;
+    const bSelected = selectedSkillSet.has(b.skillId) ? 1 : 0;
+    const aScore = currentMatch.skillScores[a.skillId] ?? 0;
+    const bScore = currentMatch.skillScores[b.skillId] ?? 0;
     const aOk = isApproved(a.verified) ? 1 : 0;
     const bOk = isApproved(b.verified) ? 1 : 0;
-    return bOk - aOk || a.skill.localeCompare(b.skill);
+    return bSelected - aSelected || bScore - aScore || bOk - aOk || a.skill.localeCompare(b.skill);
   });
   for (const skill of skillRows) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
     input.value = skill.skillId;
-    input.checked = match.selectedSkillIds.includes(skill.skillId);
+    const matched = selectedSkillSet.has(skill.skillId);
+    input.checked = matched;
+    const score = currentMatch.skillScores[skill.skillId];
+    const scoreNote =
+      typeof score === "number" && score > 0 ? ` · score ${score.toFixed(1)}` : "";
+    const matchedNote = matched ? " · auto-selected" : "";
     label.append(
       input,
       document.createTextNode(
-        ` ${approvalTag(skill.verified)}${skill.skill} (${skill.category || "uncategorized"})`,
+        ` ${approvalTag(skill.verified)}${skill.skill} (${skill.category || "uncategorized"})${scoreNote}${matchedNote}`,
       ),
     );
     skillsEl.append(label);

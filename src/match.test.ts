@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildJdTermIndex,
   buildMatch,
   findEmployersForAliases,
+  jaccardSimilarity,
   keywordsConflict,
+  scoreSkill,
+  selectSkillsByRelevance,
   termMatches,
   validateSelection,
 } from "./match.js";
@@ -209,6 +213,13 @@ test("required qualifications outrank preferred when ranking SAN bullets", () =>
   assert.equal(san.selectedBullets.length, 3);
   assert.equal(san.selectedBullets[0]?.bulletId, "b1");
   assert.ok(san.candidates[0]!.score > san.candidates[2]!.score);
+  // Prefills 3 approved bullets; top score leads, MMR may reorder near-ties for variety.
+  const approvedRanked = san.candidates.filter((row) => row.bullet.status === "Approved");
+  const selectedIds = new Set(san.selectedBullets.map((row) => row.bulletId));
+  assert.equal(selectedIds.size, 3);
+  for (const id of selectedIds) {
+    assert.ok(approvedRanked.some((row) => row.bullet.bulletId === id));
+  }
   assert.ok(result.jdKeywords.some((keyword) => /react/i.test(keyword)));
   assert.ok(result.canGenerate === false); // other employer slots lack 3 bullets
 });
@@ -223,6 +234,123 @@ test("description keywords select matching skills and summary focus", () => {
   assert.ok(result.selectedSkillIds.includes("s1"));
   assert.ok(!result.selectedSkillIds.includes("s2"));
   assert.equal(result.selectedSummary?.summaryId, "sum1");
+  assert.ok(result.skillScores.s1! > 0);
+  assert.ok(result.warnings.some((line) => /Ranked and pre-selected 1 approved skill/.test(line)));
+});
+
+test("skills whose names appear on the scraped page are pre-selected", () => {
+  const library = sampleLibrary();
+  library.skills.push({
+    skillId: "s3",
+    skill: "React",
+    category: "frontend",
+    lastUsed: "2026",
+    verified: "Approved",
+    source: "",
+    reviewNotes: "",
+  });
+  library.skills.push({
+    skillId: "s4",
+    skill: "PostgreSQL",
+    category: "data",
+    lastUsed: "2025",
+    verified: "Yes",
+    source: "",
+    reviewNotes: "",
+  });
+  const result = buildMatch(library, {
+    requiredText: "",
+    preferredText: "",
+    jobDescription: "We need React and TypeScript. GraphQL is optional.",
+    advertisedTitle: "Senior Software Engineer",
+  });
+  assert.ok(result.selectedSkillIds.includes("s1")); // TypeScript
+  assert.ok(result.selectedSkillIds.includes("s3")); // React
+  assert.ok(!result.selectedSkillIds.includes("s4")); // not on page
+  assert.ok(!result.selectedSkillIds.includes("s2")); // not approved
+  assert.ok(result.skillScores.s3! > result.skillScores.s4!);
+});
+
+test("relevance math ranks required hits above weak description noise", () => {
+  assert.ok(jaccardSimilarity(["react", "node"], ["react", "node"]) === 1);
+  assert.ok(jaccardSimilarity(["react"], ["vue"]) === 0);
+
+  const library = sampleLibrary();
+  const index = buildJdTermIndex(
+    "Required: React TypeScript",
+    "Nice: GraphQL",
+    "Office snacks and culture deck",
+    library.keywords,
+  );
+  const react = scoreSkill(
+    {
+      skillId: "sx",
+      skill: "React",
+      category: "frontend",
+      lastUsed: "2026",
+      verified: "Approved",
+      source: "",
+      reviewNotes: "",
+    },
+    index,
+    library.keywords,
+  );
+  const snacks = scoreSkill(
+    {
+      skillId: "sy",
+      skill: "Office snacks",
+      category: "other",
+      lastUsed: "2018",
+      verified: "Approved",
+      source: "",
+      reviewNotes: "",
+    },
+    index,
+    library.keywords,
+  );
+  assert.ok(react > snacks);
+
+  const selected = selectSkillsByRelevance([
+    {
+      skill: {
+        skillId: "a",
+        skill: "React",
+        category: "frontend",
+        lastUsed: "2026",
+        verified: "Yes",
+        source: "",
+        reviewNotes: "",
+      },
+      score: 20,
+    },
+    {
+      skill: {
+        skillId: "b",
+        skill: "Weak",
+        category: "frontend",
+        lastUsed: "",
+        verified: "Yes",
+        source: "",
+        reviewNotes: "",
+      },
+      score: 1,
+    },
+    {
+      skill: {
+        skillId: "c",
+        skill: "Node",
+        category: "backend",
+        lastUsed: "2025",
+        verified: "Yes",
+        source: "",
+        reviewNotes: "",
+      },
+      score: 8,
+    },
+  ]);
+  assert.ok(selected.includes("a"));
+  assert.ok(selected.includes("c"));
+  assert.ok(!selected.includes("b"));
 });
 
 test("employer isolation keeps UHG bullets off SAN slots", () => {

@@ -96,6 +96,8 @@ export interface MatchResult {
   selectedSummary: SummaryRow | undefined;
   approvedSkills: SkillRow[];
   selectedSkillIds: string[];
+  /** Relevance scores used for skill auto-select (approved skills only). */
+  skillScores: Record<string, number>;
   employers: EmployerSelection[];
   jdKeywords: string[];
   keywordsWithoutEvidence: string[];
@@ -117,6 +119,142 @@ function tokenize(text: string): string[] {
 
 function significantTokens(text: string): string[] {
   return [...new Set(tokenize(text).filter((token) => token.length >= 3 && !STOPWORDS.has(token)))];
+}
+
+function tokenSet(text: string): Set<string> {
+  return new Set(significantTokens(text));
+}
+
+/** Jaccard similarity on significant-token sets (0..1). */
+export function jaccardSimilarity(a: Iterable<string>, b: Iterable<string>): number {
+  const left = new Set([...a].map(normalize).filter(Boolean));
+  const right = new Set([...b].map(normalize).filter(Boolean));
+  if (!left.size || !right.size) return 0;
+  let intersection = 0;
+  for (const token of left) {
+    if (right.has(token)) intersection += 1;
+  }
+  return intersection / (left.size + right.size - intersection);
+}
+
+/**
+ * Section-weighted term index with light IDF over the keyword bank.
+ * Required hits outweigh preferred; preferred outweighs body description.
+ */
+export interface JdTermIndex {
+  weights: Map<string, number>;
+  required: string;
+  preferred: string;
+  description: string;
+  full: string;
+}
+
+export function buildJdTermIndex(
+  required: string,
+  preferred: string,
+  description: string,
+  keywords: KeywordRow[],
+): JdTermIndex {
+  const full = [required, preferred, description].filter((part) => part.trim()).join("\n");
+  const df = new Map<string, number>();
+  const usableKeywords = keywords.filter((keyword) => keywordUsableForMatching(keyword));
+  for (const keyword of usableKeywords) {
+    for (const term of expandKeywordTerms(keyword)) {
+      const key = normalize(term);
+      if (!key) continue;
+      df.set(key, (df.get(key) ?? 0) + 1);
+    }
+  }
+  const docs = Math.max(usableKeywords.length, 1);
+  const idf = (term: string): number => {
+    const key = normalize(term);
+    const count = df.get(key) ?? 1;
+    return Math.log(1 + docs / count);
+  };
+
+  const weights = new Map<string, number>();
+  const addSection = (text: string, base: number) => {
+    for (const token of significantTokens(text)) {
+      const key = normalize(token);
+      const next = base * idf(token);
+      weights.set(key, Math.max(weights.get(key) ?? 0, next));
+    }
+    for (const keyword of usableKeywords) {
+      for (const term of expandKeywordTerms(keyword)) {
+        if (!termMatches(text, term)) continue;
+        const key = normalize(term);
+        // Phrase/keyword-bank hits get a stronger section weight than raw tokens.
+        const next = base * 1.75 * idf(term);
+        weights.set(key, Math.max(weights.get(key) ?? 0, next));
+      }
+    }
+  };
+
+  addSection(required, 10);
+  addSection(preferred, 4);
+  addSection(description, 2.5);
+  return { weights, required, preferred, description, full };
+}
+
+/** Weighted overlap of candidate text against the JD term index (TF × section/IDF weight). */
+export function scoreTextAgainstIndex(text: string, index: JdTermIndex): {
+  score: number;
+  matchedTerms: string[];
+} {
+  if (!text.trim() || index.weights.size === 0) return { score: 0, matchedTerms: [] };
+  const matchedTerms: string[] = [];
+  let score = 0;
+  const seen = new Set<string>();
+
+  for (const [term, weight] of index.weights) {
+    if (!termMatches(text, term)) continue;
+    const key = normalize(term);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matchedTerms.push(term);
+    // Longer phrases are more specific → slight length bonus.
+    const specificity = 1 + Math.min(term.split(/\s+/).length - 1, 3) * 0.15;
+    score += weight * specificity;
+  }
+
+  // Soft cosine-like boost from token overlap vs required section.
+  const overlap = jaccardSimilarity(tokenSet(text), tokenSet(index.required || index.full));
+  score += overlap * 6;
+  return { score: Math.round(score * 100) / 100, matchedTerms };
+}
+
+/** Auto-select skills with relative threshold + per-category coverage. */
+export function selectSkillsByRelevance(
+  scored: ReadonlyArray<{ skill: SkillRow; score: number }>,
+): string[] {
+  const positive = [...scored]
+    .filter((row) => row.score > 0)
+    .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId));
+  if (!positive.length) return [];
+
+  const maxScore = positive[0]!.score;
+  const threshold = Math.max(3, maxScore * 0.35);
+  const selected = new Map<string, { skill: SkillRow; score: number }>();
+
+  for (const row of positive) {
+    if (row.score >= threshold) selected.set(row.skill.skillId, row);
+  }
+
+  // Keep at least the strongest skill in each category that still has meaningful signal.
+  const categoryFloor = Math.max(1.5, maxScore * 0.22);
+  const bestByCategory = new Map<string, { skill: SkillRow; score: number }>();
+  for (const row of positive) {
+    const category = normalize(row.skill.category) || "uncategorized";
+    const prev = bestByCategory.get(category);
+    if (!prev || row.score > prev.score) bestByCategory.set(category, row);
+  }
+  for (const row of bestByCategory.values()) {
+    if (row.score >= categoryFloor) selected.set(row.skill.skillId, row);
+  }
+
+  return [...selected.values()]
+    .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId))
+    .map((row) => row.skill.skillId);
 }
 
 function expandKeywordTerms(keyword: KeywordRow): string[] {
@@ -218,6 +356,22 @@ export function extractJdKeywords(fullJd: string, keywords: KeywordRow[]): strin
   return found;
 }
 
+function classifyMatchedTerms(
+  terms: string[],
+  requiredText: string,
+  preferredText: string,
+): Pick<RankedBullet, "matchedRequired" | "matchedPreferred" | "matchedDescription"> {
+  const matchedRequired: string[] = [];
+  const matchedPreferred: string[] = [];
+  const matchedDescription: string[] = [];
+  for (const term of terms) {
+    if (termMatches(requiredText, term)) matchedRequired.push(term);
+    else if (termMatches(preferredText, term)) matchedPreferred.push(term);
+    else matchedDescription.push(term);
+  }
+  return { matchedRequired, matchedPreferred, matchedDescription };
+}
+
 export function scoreBullet(
   bullet: BulletRow,
   requiredText: string,
@@ -225,106 +379,88 @@ export function scoreBullet(
   descriptionText: string,
   mappings: BulletKeywordRow[],
   keywords: KeywordRow[],
+  index?: JdTermIndex,
 ): RankedBullet {
   const text = bulletKeywordText(bullet, mappings, keywords);
-  const matchedRequired: string[] = [];
-  const matchedPreferred: string[] = [];
-  const matchedDescription: string[] = [];
-  let score = 0;
+  const termIndex =
+    index ?? buildJdTermIndex(requiredText, preferredText, descriptionText, keywords);
+  const { score: overlapScore, matchedTerms } = scoreTextAgainstIndex(text, termIndex);
+  const { matchedRequired, matchedPreferred, matchedDescription } = classifyMatchedTerms(
+    matchedTerms,
+    requiredText,
+    preferredText,
+  );
 
-  for (const keyword of keywords) {
-    if (!keywordUsableForMatching(keyword)) continue;
-    for (const term of expandKeywordTerms(keyword)) {
-      if (!termMatches(text, term)) continue;
-
-      if (termMatches(requiredText, term) && !matchedRequired.includes(term)) {
-        matchedRequired.push(term);
-        score += 10;
-        continue;
-      }
-      if (termMatches(preferredText, term) && !matchedPreferred.includes(term)) {
-        matchedPreferred.push(term);
-        score += 4;
-        continue;
-      }
-      if (
-        descriptionText &&
-        termMatches(descriptionText, term) &&
-        !matchedRequired.includes(term) &&
-        !matchedPreferred.includes(term) &&
-        !matchedDescription.includes(term)
-      ) {
-        matchedDescription.push(term);
-        score += 3;
-      }
-    }
+  let score = overlapScore;
+  // Contribution / seniority / outcomes — SKILL ranking dimensions beyond keyword counts.
+  if (/\b(led|owned|architected|mentored|spearheaded)\b/i.test(bullet.existingBullet)) score += 4;
+  if (/\b(built|implemented|designed|shipped|launched|delivered)\b/i.test(bullet.existingBullet)) {
+    score += 2.5;
+  }
+  if (bullet.metricsOutcomes.trim()) score += 3;
+  // Required-coverage density: reward bullets that hit a larger share of required signals.
+  const requiredTerms = [...termIndex.weights.keys()].filter((term) =>
+    termMatches(requiredText, term),
+  );
+  if (requiredTerms.length) {
+    const covered = requiredTerms.filter((term) => termMatches(text, term)).length;
+    score += (covered / requiredTerms.length) * 8;
   }
 
-  // Direct overlap with significant JD tokens even when the keyword bank is sparse.
-  const jdTokens = [
-    ...significantTokens(requiredText).map((token) => ({ token, weight: 2 })),
-    ...significantTokens(preferredText).map((token) => ({ token, weight: 1 })),
-    ...significantTokens(descriptionText).map((token) => ({ token, weight: 1 })),
-  ];
-  const seenDirect = new Set<string>([...matchedRequired, ...matchedPreferred, ...matchedDescription].map(normalize));
-  let directHits = 0;
-  for (const { token, weight } of jdTokens) {
-    if (seenDirect.has(token)) continue;
-    if (!termMatches(text, token)) continue;
-    seenDirect.add(token);
-    matchedDescription.push(token);
-    score += weight;
-    directHits += 1;
-    if (directHits >= 8) break;
-  }
-
-  if (/\b(led|owned|architected|mentored)\b/i.test(bullet.existingBullet)) score += 3;
-  if (/\b(built|implemented|designed|shipped|launched)\b/i.test(bullet.existingBullet)) score += 2;
-  if (bullet.metricsOutcomes.trim()) score += 2;
-
-  return { bullet, score, matchedRequired, matchedPreferred, matchedDescription };
+  return {
+    bullet,
+    score: Math.round(score * 100) / 100,
+    matchedRequired,
+    matchedPreferred,
+    matchedDescription,
+  };
 }
 
-function coverageTerms(candidate: RankedBullet): string[] {
-  return [...candidate.matchedRequired, ...candidate.matchedPreferred, ...candidate.matchedDescription].map(normalize);
+function matchedTermSet(candidate: RankedBullet): Set<string> {
+  return new Set(
+    [...candidate.matchedRequired, ...candidate.matchedPreferred, ...candidate.matchedDescription].map(
+      normalize,
+    ),
+  );
 }
 
 /**
- * Pick up to `count` bullets: prefer score, then new keyword coverage for variety.
+ * Maximal Marginal Relevance: pick high-score bullets while penalizing overlap with
+ * already chosen accomplishments (variety without abandoning relevance).
  */
-export function selectDistinctBullets(ranked: RankedBullet[], count: number): BulletRow[] {
+export function selectDistinctBullets(
+  ranked: RankedBullet[],
+  count: number,
+  lambda = 0.4,
+): BulletRow[] {
+  const pool = [...ranked].sort(
+    (a, b) => b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId),
+  );
   const selected: RankedBullet[] = [];
   const seenIds = new Set<string>();
   const seenWording = new Set<string>();
-  const covered = new Set<string>();
-  const remaining = [...ranked].sort(
-    (a, b) => b.score - a.score || a.bullet.bulletId.localeCompare(b.bullet.bulletId),
-  );
 
-  while (selected.length < count && remaining.length) {
-    let bestIndex = 0;
-    let bestGain = -1;
-    for (let index = 0; index < remaining.length; index += 1) {
-      const candidate = remaining[index]!;
+  while (selected.length < count && pool.length) {
+    let bestIndex = -1;
+    let bestMmr = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < pool.length; index += 1) {
+      const candidate = pool[index]!;
       const id = candidate.bullet.bulletId;
       const wording = normalize(candidate.bullet.existingBullet);
-      if (seenIds.has(id) || seenWording.has(wording)) continue;
-      const terms = coverageTerms(candidate);
-      const novel = terms.filter((term) => !covered.has(term)).length;
-      const gain = candidate.score * 10 + novel * 5;
-      if (gain > bestGain) {
-        bestGain = gain;
+      if (!id || seenIds.has(id) || seenWording.has(wording)) continue;
+      const redundancy = selected.length
+        ? Math.max(...selected.map((row) => jaccardSimilarity(matchedTermSet(candidate), matchedTermSet(row))))
+        : 0;
+      const mmr = (1 - lambda) * candidate.score - lambda * redundancy * Math.max(candidate.score, 1);
+      if (mmr > bestMmr) {
+        bestMmr = mmr;
         bestIndex = index;
       }
     }
-
-    const chosen = remaining.splice(bestIndex, 1)[0];
-    if (!chosen) break;
-    const wording = normalize(chosen.bullet.existingBullet);
-    if (seenIds.has(chosen.bullet.bulletId) || seenWording.has(wording)) continue;
+    if (bestIndex < 0) break;
+    const chosen = pool.splice(bestIndex, 1)[0]!;
     seenIds.add(chosen.bullet.bulletId);
-    seenWording.add(wording);
-    for (const term of coverageTerms(chosen)) covered.add(term);
+    seenWording.add(normalize(chosen.bullet.existingBullet));
     selected.push(chosen);
   }
 
@@ -341,21 +477,78 @@ export function findEmployersForAliases(
   return employment.filter((row) => aliasSet.has(normalize(row.employerId)));
 }
 
-function scoreTextAgainstJd(text: string, required: string, preferred: string, full: string, keywords: KeywordRow[]): number {
-  let score = 0;
-  for (const keyword of keywords) {
-    if (!keywordUsableForMatching(keyword)) continue;
-    for (const term of expandKeywordTerms(keyword)) {
-      if (!termMatches(text, term)) continue;
-      if (termMatches(required, term)) score += 10;
-      else if (termMatches(preferred, term)) score += 4;
-      else if (termMatches(full, term)) score += 3;
+function scoreTextAgainstJd(
+  text: string,
+  required: string,
+  preferred: string,
+  full: string,
+  keywords: KeywordRow[],
+  index?: JdTermIndex,
+): number {
+  const termIndex = index ?? buildJdTermIndex(required, preferred, full, keywords);
+  return scoreTextAgainstIndex(text, termIndex).score;
+}
+
+/** Score an approved skill against the JD index; direct name hits get an extra boost. */
+export function scoreSkill(
+  skill: SkillRow,
+  index: JdTermIndex,
+  keywords: KeywordRow[],
+): number {
+  const skillName = skill.skill.trim();
+  if (!skillName) return 0;
+  let { score } = scoreTextAgainstIndex(skillName, index);
+
+  // Direct presence on the scraped page is strong evidence.
+  if (termMatches(index.full || index.required, skillName)) {
+    score += 12;
+  } else {
+    for (const keyword of keywords) {
+      if (!keywordUsableForMatching(keyword)) continue;
+      const terms = expandKeywordTerms(keyword);
+      const linked = terms.some(
+        (term) => termMatches(skillName, term) || termMatches(term, skillName),
+      );
+      if (!linked) continue;
+      if (terms.some((term) => termMatches(index.full || index.required, term))) {
+        score += 9;
+        break;
+      }
     }
   }
-  for (const token of significantTokens(full).slice(0, 40)) {
-    if (termMatches(text, token)) score += 1;
+
+  // Mild recency signal when lastUsed looks like a recent year.
+  const year = Number.parseInt(skill.lastUsed, 10);
+  if (Number.isFinite(year) && year >= 2020) {
+    score += Math.min(year - 2019, 6) * 0.35;
   }
-  return score;
+
+  return Math.round(score * 100) / 100;
+}
+
+/**
+ * True when an approved skill should be considered for pre-check: its name (or a linked
+ * keyword-bank term) appears in the scraped job description / qualifications corpus.
+ */
+export function skillAppearsInJd(
+  skill: SkillRow,
+  jdCorpus: string,
+  keywords: KeywordRow[],
+): boolean {
+  const skillName = skill.skill.trim();
+  if (!skillName || !jdCorpus.trim()) return false;
+  if (termMatches(jdCorpus, skillName)) return true;
+
+  for (const keyword of keywords) {
+    if (!keywordUsableForMatching(keyword)) continue;
+    const terms = expandKeywordTerms(keyword);
+    const linkedToSkill = terms.some(
+      (term) => termMatches(skillName, term) || termMatches(term, skillName),
+    );
+    if (!linkedToSkill) continue;
+    if (terms.some((term) => termMatches(jdCorpus, term))) return true;
+  }
+  return false;
 }
 
 export function findKeywordsWithoutEvidence(
@@ -406,6 +599,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   const warnings: string[] = [];
   const blockers: string[] = [];
   const { required, preferred, description, full } = corpusForMatch(input);
+  const jdIndex = buildJdTermIndex(required, preferred, description || full, library.keywords);
   const jdKeywords = extractJdKeywords(full || required, library.keywords);
 
   if (!full.trim()) {
@@ -420,7 +614,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
       title,
       score:
         (normalize(title.jobTitle) === normalize(input.advertisedTitle) ? 100 : 0) +
-        scoreTextAgainstJd(title.jobTitle, required, preferred, full, library.keywords),
+        scoreTextAgainstJd(title.jobTitle, required, preferred, full, library.keywords, jdIndex),
     }))
     .sort((a, b) => b.score - a.score || a.title.id.localeCompare(b.title.id));
   const selectedTitle = scoredTitles[0]?.title;
@@ -445,6 +639,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
         preferred,
         full,
         library.keywords,
+        jdIndex,
       ),
     }))
     .sort((a, b) => b.score - a.score || a.summary.summaryId.localeCompare(b.summary.summaryId));
@@ -456,16 +651,29 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   }
 
   const approvedSkills = library.skills.filter((row) => isApproved(row.verified));
+  const jdCorpus = full || required;
   const scoredSkills = approvedSkills
     .map((skill) => ({
       skill,
-      score: scoreTextAgainstJd(skill.skill, required, preferred, full, library.keywords),
+      score: scoreSkill(skill, jdIndex, library.keywords),
+      matched: skillAppearsInJd(skill, jdCorpus, library.keywords),
     }))
     .sort((a, b) => b.score - a.score || a.skill.skillId.localeCompare(b.skill.skillId));
-  const matchedSkills = scoredSkills.filter((row) => row.score > 0).map((row) => row.skill.skillId);
-  const selectedSkillIds = matchedSkills.length ? matchedSkills : [];
-  if (approvedSkills.length && !selectedSkillIds.length) {
-    warnings.push("No approved skills matched job-description keywords; select skills manually.");
+  // Ranked selection: relative score threshold + per-category coverage; user can still add more.
+  const selectedSkillIds = selectSkillsByRelevance(scoredSkills);
+  const skillScores: Record<string, number> = {};
+  for (const row of scoredSkills) skillScores[row.skill.skillId] = row.score;
+  if (approvedSkills.length && !selectedSkillIds.length && jdCorpus.trim()) {
+    warnings.push("No approved skills scored high enough against the scraped page; select skills manually.");
+  } else if (selectedSkillIds.length) {
+    const top = scoredSkills
+      .filter((row) => selectedSkillIds.includes(row.skill.skillId))
+      .slice(0, 5)
+      .map((row) => `${row.skill.skill} (${row.score.toFixed(1)})`)
+      .join(", ");
+    warnings.push(
+      `Ranked and pre-selected ${selectedSkillIds.length} approved skill${selectedSkillIds.length === 1 ? "" : "s"} from scraped-page relevance${top ? `: ${top}` : ""}. You can check additional skills below.`,
+    );
   }
 
   const { withoutEvidence, unrecognized } = findKeywordsWithoutEvidence(
@@ -512,6 +720,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
           description || full,
           library.bulletKeywords,
           library.keywords,
+          jdIndex,
         ),
       )
       .sort((a, b) => {
@@ -570,6 +779,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
     selectedSummary,
     approvedSkills,
     selectedSkillIds,
+    skillScores,
     employers,
     jdKeywords,
     keywordsWithoutEvidence: withoutEvidence,
