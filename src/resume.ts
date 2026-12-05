@@ -436,13 +436,25 @@ async function init(): Promise<void> {
       scrapeButton.disabled = true;
       try {
         status.textContent = "Scraping the active job tab…";
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        // Prefer a tab whose URL matches the saved job; otherwise use the active http(s) tab.
-        const tabs = await chrome.tabs.query({ currentWindow: true });
+        const jobUrl = payload?.url ?? "";
+        const jobPath = (() => {
+          try {
+            return new URL(jobUrl).pathname.replace(/\/$/, "");
+          } catch {
+            return jobUrl.split("?")[0] || "";
+          }
+        })();
+        const tabs = await chrome.tabs.query({});
+        const httpTabs = tabs.filter((item) => item.id && /^https?:/.test(item.url ?? ""));
         const matched =
-          tabs.find((item) => item.id && item.url && payload && item.url.startsWith(payload.url.split("?")[0] || "")) ||
-          tabs.find((item) => item.active && item.id && /^https?:/.test(item.url ?? "")) ||
-          tab;
+          httpTabs.find((item) => {
+            const url = item.url ?? "";
+            if (jobUrl && url.startsWith(jobUrl.split("?")[0] || "")) return true;
+            if (jobPath.length > 8 && url.includes(jobPath)) return true;
+            return false;
+          }) ||
+          httpTabs.find((item) => item.active) ||
+          httpTabs[0];
         if (!matched?.id || !/^https?:/.test(matched.url ?? "")) {
           throw new Error("Open the job posting in a browser tab, then scrape again.");
         }
