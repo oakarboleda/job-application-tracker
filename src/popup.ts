@@ -1,6 +1,12 @@
-import { extractJobPage, fillApplication } from "./page.js";
-import { capturedJobFromExtract } from "./scrape.js";
-import type { ApplicantProfile, JobEntry, JobField, JobRecord, ResumePrepPayload } from "./types.js";
+import { fillApplication } from "./page.js";
+import type {
+  ApplicantProfile,
+  CapturedJob,
+  JobEntry,
+  JobField,
+  JobRecord,
+  ResumePrepPayload,
+} from "./types.js";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -83,17 +89,22 @@ function jobUrl(value: string): string {
   return url.href;
 }
 
-async function runOnPage<TArgs extends unknown[], TResult>(
-  func: (...args: TArgs) => TResult,
-  args: TArgs,
-): Promise<TResult> {
+async function activeHttpTabId(): Promise<number> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !/^https?:/.test(tab.url ?? "")) {
     throw new Error("Open a job or application web page first.");
   }
+  return tab.id;
+}
+
+async function runOnPage<TArgs extends unknown[], TResult>(
+  func: (...args: TArgs) => TResult,
+  args: TArgs,
+): Promise<TResult> {
+  const tabId = await activeHttpTabId();
   try {
     const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: { tabId },
       func,
       args,
     });
@@ -104,6 +115,34 @@ async function runOnPage<TArgs extends unknown[], TResult>(
   } catch {
     throw new Error(
       "Chrome could not access this page. Open the posting or form in its own tab and try again.",
+    );
+  }
+}
+
+/** JSON-LD first, then Mozilla Readability — bundled inject so Readability can load in MV3. */
+async function scrapeActiveJobPage(): Promise<CapturedJob> {
+  const tabId = await activeHttpTabId();
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["dist/job-scrape-inject.js"],
+    });
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const scrape = (globalThis as unknown as { __jatScrapeJobPage?: () => CapturedJob })
+          .__jatScrapeJobPage;
+        if (typeof scrape !== "function") return null;
+        return scrape();
+      },
+    });
+    const captured = result?.result;
+    if (!captured) throw new Error("No scrape result returned from the page.");
+    return captured;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Open a job")) throw error;
+    throw new Error(
+      "Chrome could not scrape this page. Open the posting in its own tab and try again.",
     );
   }
 }
@@ -172,38 +211,45 @@ async function init(): Promise<void> {
     form.reset();
   });
   bind("#capture", "click", async () => {
-    const extract = await runOnPage(extractJobPage, []);
-    const captured = capturedJobFromExtract(extract);
+    const captured = await scrapeActiveJobPage();
+    const formFields: JobField[] = [
+      "company",
+      "role",
+      "industry",
+      "location",
+      "url",
+      "requiredQualifications",
+      "preferredQualifications",
+      "jobDescription",
+    ];
     const existing = jobs.find((job) => job.url === captured.url);
     if (existing) {
       openJob(existing);
-      for (const field of [
-        "requiredQualifications",
-        "preferredQualifications",
-        "jobDescription",
-        "company",
-        "role",
-        "industry",
-        "location",
-      ] as const) {
-        if (captured[field]) setFormField(field, captured[field]);
+      for (const field of formFields) {
+        const value = captured[field as keyof CapturedJob];
+        if (typeof value === "string" && value) setFormField(field, value);
       }
       show(
-        captured.jobDescription
-          ? "Updated scraped job description on the saved job. Review and save."
-          : "This job is already saved. Little description text was found on the page.",
+        captured.descriptionSource === "json-ld"
+          ? "Updated from JSON-LD job posting data. Review and save."
+          : captured.descriptionSource === "readability"
+            ? "Updated via Readability (no JSON-LD description). Review and save."
+            : "Job already saved; little description text was found. Review and save.",
       );
       return;
     }
     editingId = undefined;
     form.reset();
-    for (const [key, value] of Object.entries(captured) as [string, string][]) {
-      setFormField(key, value);
+    for (const field of formFields) {
+      const value = captured[field as keyof CapturedJob];
+      if (typeof value === "string") setFormField(field, value);
     }
     show(
-      captured.jobDescription
-        ? "Captured job and scraped description. Review before saving."
-        : "Captured job metadata, but little description text was found. Review before saving.",
+      captured.descriptionSource === "json-ld"
+        ? "Captured from JSON-LD. Review before saving."
+        : captured.descriptionSource === "readability"
+          ? "Captured with Readability fallback. Review before saving."
+          : "Captured metadata, but little description text was found. Review before saving.",
     );
   });
   bind("#fill", "click", async () => {
@@ -243,8 +289,7 @@ async function init(): Promise<void> {
     let preferredQualifications = entry.preferredQualifications;
     let jobDescription = entry.jobDescription;
     try {
-      const extract = await runOnPage(extractJobPage, []);
-      const scraped = capturedJobFromExtract(extract);
+      const scraped = await scrapeActiveJobPage();
       if (scraped.jobDescription) {
         requiredQualifications = scraped.requiredQualifications || scraped.jobDescription;
         preferredQualifications = scraped.preferredQualifications;

@@ -11,59 +11,66 @@ const driveOrigin = "https://www.googleapis.com";
 const folderMimeType = "application/vnd.google-apps.folder";
 const docsMimeType = "application/vnd.google-apps.document";
 
+export interface DriveFolder {
+  id: string;
+  name: string;
+}
+
+export const DRIVE_FOLDER_MIME = folderMimeType;
+export const DRIVE_SHEET_MIME = "application/vnd.google-apps.spreadsheet";
+export const DRIVE_DOC_MIME = docsMimeType;
+
+export interface DriveItem {
+  id: string;
+  name: string;
+  mimeType: string;
+}
+
 async function driveRequest<T>(path: string, init?: RequestInit, scopes: readonly string[] = [DRIVE_SCOPE]): Promise<T> {
   return googleFetch<T>(scopes, `${driveOrigin}${path}`, init);
 }
 
-async function findFolder(name: string, parent: string): Promise<string | undefined> {
-  const query = new URLSearchParams({
-    q: `trashed = false and mimeType = '${folderMimeType}' and name = '${name}' and '${parent}' in parents`,
-    fields: "nextPageToken,files(id)",
-  });
-  let match: string | undefined;
+/** Lists the subfolders of a folder. Use "root" for My Drive. */
+export async function listFolders(parentId: string): Promise<DriveFolder[]> {
+  const folders: DriveFolder[] = [];
   let pageToken: string | undefined;
   do {
+    const query = new URLSearchParams({
+      q: `trashed = false and mimeType = '${folderMimeType}' and '${parentId}' in parents`,
+      fields: "nextPageToken,files(id,name)",
+      orderBy: "name",
+      pageSize: "200",
+    });
     if (pageToken) query.set("pageToken", pageToken);
-    const page = await driveRequest<{ files: { id: string }[]; nextPageToken?: string }>(`/drive/v3/files?${query}`);
-    for (const folder of page.files) {
-      if (match) throw new Error(`Google Drive has multiple folders named “${name}” at this location.`);
-      match = folder.id;
-    }
+    const page = await driveRequest<{ files: DriveFolder[]; nextPageToken?: string }>(`/drive/v3/files?${query}`);
+    folders.push(...page.files);
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return match;
+  return folders;
 }
 
-export async function saveCoverLetter(name: string, text: string): Promise<string> {
-  return navigator.locks.request("cover-letter-drive-save", async () => {
-    const resumes = await findFolder("Resumes", "root");
-    const year = resumes && (await findFolder("2027", resumes));
-    if (!year) throw new Error("Create or locate My Drive / Resumes / 2027, then try again.");
-
-    let folder = await findFolder("Cover Letters", year);
-    if (!folder) {
-      const created = await driveRequest<{ id: string }>("/drive/v3/files?fields=id", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Cover Letters", mimeType: folderMimeType, parents: [year] }),
-      });
-      folder = created.id;
-    }
-
-    const boundary = crypto.randomUUID();
-    const metadata = JSON.stringify({ name, mimeType: "text/plain", parents: [folder] });
-    const file = await driveRequest<{ id: string }>("/upload/drive/v3/files?uploadType=multipart&fields=id", {
-      method: "POST",
-      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-      body: [
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
-        `${metadata}\r\n`,
-        `--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n`,
-        `${text}\r\n--${boundary}--\r\n`,
-      ].join(""),
-    });
-    return `https://drive.google.com/open?id=${encodeURIComponent(file.id)}`;
+export function createFolder(name: string, parentId: string): Promise<DriveFolder> {
+  return driveRequest<DriveFolder>("/drive/v3/files?fields=id,name", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, mimeType: folderMimeType, parents: [parentId] }),
   });
+}
+
+export async function saveCoverLetter(name: string, text: string, folderId: string): Promise<string> {
+  const boundary = crypto.randomUUID();
+  const metadata = JSON.stringify({ name, mimeType: "text/plain", parents: [folderId] });
+  const file = await driveRequest<{ id: string }>("/upload/drive/v3/files?uploadType=multipart&fields=id", {
+    method: "POST",
+    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+    body: [
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      `${metadata}\r\n`,
+      `--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n`,
+      `${text}\r\n--${boundary}--\r\n`,
+    ].join(""),
+  });
+  return `https://drive.google.com/open?id=${encodeURIComponent(file.id)}`;
 }
 
 export function driveFileUrl(fileId: string): string {
@@ -103,16 +110,6 @@ export async function renameDriveFile(fileId: string, name: string): Promise<voi
     },
     RESUME_SCOPES,
   );
-}
-
-export const DRIVE_FOLDER_MIME = folderMimeType;
-export const DRIVE_SHEET_MIME = "application/vnd.google-apps.spreadsheet";
-export const DRIVE_DOC_MIME = docsMimeType;
-
-export interface DriveItem {
-  id: string;
-  name: string;
-  mimeType: string;
 }
 
 export async function listChildFolders(parentId: string): Promise<{ id: string; name: string }[]> {

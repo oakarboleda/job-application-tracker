@@ -1,17 +1,5 @@
 import type { CapturedJob } from "./types.js";
 
-/** Raw materials collected inside the job posting tab. */
-export interface JobPageExtract {
-  url: string;
-  jsonLdText: string[];
-  metaOgTitle: string;
-  metaDescription: string;
-  h1: string;
-  descriptionHtml: string;
-  descriptionText: string;
-  sectionBlocks: { heading: string; text: string }[];
-}
-
 const REQUIRED_HEADING =
   /\b(required|requirements|minimum\s+qualifications?|must[\s-]have|what\s+you[’']?ll\s+need|basic\s+qualifications?|qualifications?)\b/i;
 const PREFERRED_HEADING =
@@ -62,16 +50,12 @@ export function splitJobDescription(text: string): {
 
   for (const line of lines) {
     const trimmed = line.trim();
-    const looksLikeHeading =
+    const isQualHeading =
       trimmed.length > 0 &&
-      trimmed.length <= 80 &&
-      (/^[^•\-\d].*:$/.test(trimmed) ||
-        REQUIRED_HEADING.test(trimmed) ||
-        PREFERRED_HEADING.test(trimmed) ||
-        (/^[A-Z][\w &'/,-]{2,70}$/.test(trimmed) &&
-          (REQUIRED_HEADING.test(trimmed) || PREFERRED_HEADING.test(trimmed))));
+      trimmed.length <= 100 &&
+      (REQUIRED_HEADING.test(trimmed) || PREFERRED_HEADING.test(trimmed));
 
-    if (looksLikeHeading && (REQUIRED_HEADING.test(trimmed) || PREFERRED_HEADING.test(trimmed))) {
+    if (isQualHeading) {
       sections.push({ heading: trimmed.replace(/:$/, ""), lines: [] });
       continue;
     }
@@ -80,7 +64,6 @@ export function splitJobDescription(text: string): {
 
   const requiredParts: string[] = [];
   const preferredParts: string[] = [];
-
   for (const section of sections) {
     const body = normalizeScrapedText(section.lines.join("\n"));
     if (!body) continue;
@@ -88,46 +71,48 @@ export function splitJobDescription(text: string): {
     else if (REQUIRED_HEADING.test(section.heading)) requiredParts.push(body);
   }
 
-  // If no headed sections matched, treat the whole description as required input for matching.
-  const requiredQualifications =
-    requiredParts.join("\n\n") || (preferredParts.length ? "" : jobDescription);
-  const preferredQualifications = preferredParts.join("\n\n");
-
   return {
-    requiredQualifications: normalizeScrapedText(requiredQualifications),
-    preferredQualifications: normalizeScrapedText(preferredQualifications),
+    requiredQualifications: normalizeScrapedText(
+      requiredParts.join("\n\n") || (preferredParts.length ? "" : jobDescription),
+    ),
+    preferredQualifications: normalizeScrapedText(preferredParts.join("\n\n")),
     jobDescription,
   };
 }
 
-function findPosting(value: unknown): Record<string, unknown> | null {
+export function findJobPosting(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object") return null;
   if (Array.isArray(value)) {
-    return value.map(findPosting).find((item): item is Record<string, unknown> => item !== null) ?? null;
+    return value.map(findJobPosting).find((item): item is Record<string, unknown> => item !== null) ?? null;
   }
   const record = value as Record<string, unknown>;
   if ([record["@type"]].flat().some((type) => typeof type === "string" && /(^|\/)JobPosting$/.test(type))) {
     return record;
   }
-  return findPosting(record["@graph"]) ?? findPosting(record.mainEntity);
+  return findJobPosting(record["@graph"]) ?? findJobPosting(record.mainEntity);
 }
 
 function clean(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function capturedJobFromExtract(extract: JobPageExtract): CapturedJob {
-  let posting: Record<string, unknown> | null = null;
-  for (const raw of extract.jsonLdText) {
-    try {
-      posting = findPosting(JSON.parse(raw));
-      if (posting) break;
-    } catch {
-      // Ignore malformed JSON-LD blocks.
-    }
-  }
+export function descriptionFromJsonLd(posting: Record<string, unknown> | null): string {
+  const raw = posting?.description;
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  return /<[^>]+>/.test(raw) ? htmlToPlainText(raw) : normalizeScrapedText(raw);
+}
 
-  const title = clean(posting?.title) || extract.h1 || extract.metaOgTitle;
+export function buildCapturedJob(input: {
+  posting: Record<string, unknown> | null;
+  h1: string;
+  ogTitle: string;
+  url: string;
+  /** Prefer JSON-LD description; pass Readability/main text as fallback. */
+  descriptionText: string;
+  descriptionSource: "json-ld" | "readability" | "none";
+}): CapturedJob {
+  const { posting } = input;
+  const title = clean(posting?.title) || input.h1 || input.ogTitle;
 
   const locations = [posting?.jobLocation]
     .flat()
@@ -146,15 +131,15 @@ export function capturedJobFromExtract(extract: JobPageExtract): CapturedJob {
 
   if (posting?.jobLocationType === "TELECOMMUTE") locations.unshift("Remote");
 
-  let url: string;
+  let url = input.url;
   try {
-    const parsed = new URL(extract.url);
+    const parsed = new URL(input.url);
     for (const key of [...parsed.searchParams.keys()]) {
       if (/^(utm_.*|gh_src|lever-source|fbclid|gclid)$/i.test(key)) parsed.searchParams.delete(key);
     }
     url = parsed.href;
   } catch {
-    url = extract.url;
+    // Keep original URL.
   }
 
   const hiringOrg = posting?.hiringOrganization;
@@ -162,40 +147,7 @@ export function capturedJobFromExtract(extract: JobPageExtract): CapturedJob {
     hiringOrg && typeof hiringOrg === "object" ? (hiringOrg as Record<string, unknown>).name : "",
   );
 
-  const jsonLdDescription = posting?.description;
-  const fromJsonLd =
-    typeof jsonLdDescription === "string"
-      ? /<[^>]+>/.test(jsonLdDescription)
-        ? htmlToPlainText(jsonLdDescription)
-        : normalizeScrapedText(jsonLdDescription)
-      : "";
-
-  const fromSections = normalizeScrapedText(
-    extract.sectionBlocks.map((block) => [block.heading, block.text].filter(Boolean).join("\n")).join("\n\n"),
-  );
-  const description =
-    fromJsonLd ||
-    normalizeScrapedText(extract.descriptionText) ||
-    fromSections ||
-    normalizeScrapedText(extract.metaDescription);
-
-  // Prefer section-aware split when the page exposed headed blocks.
-  let requiredQualifications = "";
-  let preferredQualifications = "";
-  if (extract.sectionBlocks.length) {
-    for (const block of extract.sectionBlocks) {
-      const body = normalizeScrapedText(block.text);
-      if (!body) continue;
-      if (PREFERRED_HEADING.test(block.heading)) preferredQualifications += `${body}\n\n`;
-      else if (REQUIRED_HEADING.test(block.heading)) requiredQualifications += `${body}\n\n`;
-    }
-  }
-
-  if (!requiredQualifications || !preferredQualifications) {
-    const split = splitJobDescription(description);
-    if (!requiredQualifications) requiredQualifications = split.requiredQualifications;
-    if (!preferredQualifications) preferredQualifications = split.preferredQualifications;
-  }
+  const split = splitJobDescription(input.descriptionText);
 
   return {
     company,
@@ -203,8 +155,9 @@ export function capturedJobFromExtract(extract: JobPageExtract): CapturedJob {
     industry: [posting?.industry].flat().map(clean).filter(Boolean).join(", "),
     location: [...new Set(locations)].join(" / "),
     url,
-    jobDescription: description,
-    requiredQualifications: normalizeScrapedText(requiredQualifications),
-    preferredQualifications: normalizeScrapedText(preferredQualifications),
+    jobDescription: split.jobDescription,
+    requiredQualifications: split.requiredQualifications,
+    preferredQualifications: split.preferredQualifications,
+    descriptionSource: input.descriptionSource,
   };
 }
