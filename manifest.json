@@ -5,6 +5,9 @@
   "description": "Fill application contact fields and track jobs from your browser.",
   "permissions": ["activeTab", "identity", "scripting", "storage", "tabs"],
   "host_permissions": ["https://www.googleapis.com/*", "http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
+  },
   "action": { "default_popup": "popup.html" },
   "options_page": "profile.html"
 }

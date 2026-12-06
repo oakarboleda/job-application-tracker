@@ -6,7 +6,9 @@ import {
   ensureBaselineSkillIds,
   findEmployersForAliases,
   jaccardSimilarity,
+  keywordScoreTier,
   keywordsConflict,
+  scoreKeywordCandidate,
   scoreSkill,
   selectSkillsByRelevance,
   termMatches,
@@ -277,10 +279,24 @@ test("keywords matching the JD with approved evidence are auto-selected", () => 
     jobDescription: "Looking for React and GraphQL experience.",
     advertisedTitle: "Senior Software Engineer",
   });
-  assert.ok(result.keywordCandidates.some((row) => row.label === "React" && row.hasEvidence));
-  assert.ok(result.keywordCandidates.some((row) => row.label === "GraphQL" && !row.hasEvidence));
+  const react = result.keywordCandidates.find((row) => row.label === "React");
+  const graphql = result.keywordCandidates.find((row) => row.label === "GraphQL");
+  assert.ok(react?.hasEvidence);
+  assert.ok(graphql && !graphql.hasEvidence);
+  assert.equal(react?.tier, "high");
+  assert.ok((react?.score ?? 0) > (graphql?.score ?? 0));
+  assert.equal(graphql?.tier, "mid");
   assert.ok(result.selectedKeywordIds.includes("k1"));
   assert.ok(!result.selectedKeywordIds.includes("k3"));
+});
+
+test("keyword score gradient weights evidence above JD-only hits", () => {
+  assert.equal(scoreKeywordCandidate({ inJd: true, hasEvidence: true, inRequired: true }), 100);
+  assert.equal(scoreKeywordCandidate({ inJd: true, hasEvidence: false, inRequired: true }), 50);
+  assert.equal(scoreKeywordCandidate({ inJd: true, hasEvidence: false, inRequired: false }), 35);
+  assert.equal(keywordScoreTier(100), "high");
+  assert.equal(keywordScoreTier(50), "mid");
+  assert.equal(keywordScoreTier(35), "low");
 });
 
 test("skills whose names appear on the scraped page are pre-selected", () => {

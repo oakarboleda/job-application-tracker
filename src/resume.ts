@@ -8,8 +8,18 @@ import {
 } from "./docs.js";
 import { ensureResumeAuth } from "./drive.js";
 import { openDrivePicker } from "./drive-picker.js";
-import { EMPLOYER_PLACEHOLDERS, type ContentLibrary } from "./library-types.js";
-import { buildMatch, validateSelection, type MatchResult } from "./match.js";
+import {
+  EMPLOYER_PLACEHOLDERS,
+  type ContentLibrary,
+  type SkillRow,
+} from "./library-types.js";
+import {
+  buildMatch,
+  keywordScoreTier,
+  validateSelection,
+  type KeywordCandidate,
+  type MatchResult,
+} from "./match.js";
 import { assertResumeSettings, loadResumeSettings } from "./settings.js";
 import { existingVersionLabels, loadContentLibrary } from "./sheets.js";
 import type { CapturedJob, JobRecord, ResumePrepPayload } from "./types.js";
@@ -41,7 +51,11 @@ const warningsEl = requireElement<HTMLParagraphElement>("#warnings");
 const titleSelect = requireElement<HTMLSelectElement>("#title");
 const summarySelect = requireElement<HTMLSelectElement>("#summary");
 const skillsEl = requireElement<HTMLDivElement>("#skills");
+const skillSelectedEl = requireElement<HTMLUListElement>("#skill-selected");
+const skillAddTableBody = requireElement<HTMLTableSectionElement>("#skill-add-table tbody");
 const matchedKeywordsEl = requireElement<HTMLDivElement>("#matched-keywords");
+const keywordSelectedEl = requireElement<HTMLUListElement>("#keyword-selected");
+const keywordAddTableBody = requireElement<HTMLTableSectionElement>("#keyword-add-table tbody");
 const employersEl = requireElement<HTMLDivElement>("#employers");
 const preview = requireElement<HTMLTextAreaElement>("#preview");
 const saveButton = requireElement<HTMLButtonElement>("#save");
@@ -52,6 +66,12 @@ const driveLink = requireElement<HTMLAnchorElement>("#drive-link");
 let payload: ResumePrepPayload | undefined;
 let library: ContentLibrary | undefined;
 let match: MatchResult | undefined;
+let skillById = new Map<string, SkillRow>();
+let selectedSkillIds = new Set<string>();
+let skillScores: Record<string, number> = {};
+let skillScoreMax = 1;
+let keywordCandidateById = new Map<string, KeywordCandidate>();
+let selectedKeywordIds = new Set<string>();
 let pendingHistory: {
   selection: ResumeSelection;
   generationId: string;
@@ -84,9 +104,7 @@ function currentSelection(): ResumeSelection {
 
   const titleId = titleSelect.value || undefined;
   const summaryId = summarySelect.value || undefined;
-  const skillIds = Array.from(
-    skillsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
-  ).map((input) => input.value);
+  const skillIds = Array.from(selectedSkillIds);
   const bulletsByPlaceholder: Record<string, string[]> = {};
   const bulletIdsByPlaceholder: Record<string, string[]> = {};
 
@@ -111,11 +129,9 @@ function currentSelection(): ResumeSelection {
     summaryText: summary?.summary || "",
     summaryId: summaryId || "",
     skillIds,
-    keywordsText: Array.from(
-      matchedKeywordsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
-    )
-      .map((input) => input.dataset.label || input.value)
-      .filter(Boolean)
+    keywordsText: Array.from(selectedKeywordIds)
+      .map((id) => keywordCandidateById.get(id)?.label)
+      .filter((label): label is string => Boolean(label))
       .join(", "),
     bulletsByPlaceholder,
     bulletIdsByPlaceholder,
@@ -181,6 +197,242 @@ function syncBulletSelectOptions(fieldset: HTMLFieldSetElement): void {
   }
 }
 
+function scoreMeter(score: number, tier: string, title?: string): HTMLElement {
+  const meter = document.createElement("span");
+  meter.className = "keyword-score";
+  meter.dataset.tier = tier;
+  meter.style.setProperty("--score", String(Math.max(0, Math.min(100, score))));
+  meter.title = title || `Score ${score}`;
+
+  const value = document.createElement("span");
+  value.className = "keyword-score-value";
+  value.textContent = String(score);
+
+  const track = document.createElement("span");
+  track.className = "keyword-score-track";
+  const fill = document.createElement("span");
+  fill.className = "keyword-score-fill";
+  track.append(fill);
+
+  meter.append(value, track);
+  return meter;
+}
+
+/** Map raw match scores onto the shared 0–100 gradient for meters. */
+function skillDisplayScore(raw: number): number {
+  if (!(raw > 0)) return 0;
+  return Math.max(1, Math.min(100, Math.round((raw / skillScoreMax) * 100)));
+}
+
+function renderSkillPanels(): void {
+  skillSelectedEl.replaceChildren();
+  skillAddTableBody.replaceChildren();
+
+  const skills = Array.from(skillById.values()).sort((a, b) => {
+    const aSelected = selectedSkillIds.has(a.skillId) ? 1 : 0;
+    const bSelected = selectedSkillIds.has(b.skillId) ? 1 : 0;
+    const aScore = skillScores[a.skillId] ?? 0;
+    const bScore = skillScores[b.skillId] ?? 0;
+    const aOk = isApproved(a.verified) ? 1 : 0;
+    const bOk = isApproved(b.verified) ? 1 : 0;
+    return bSelected - aSelected || bScore - aScore || bOk - aOk || a.skill.localeCompare(b.skill);
+  });
+
+  if (skills.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "pick-empty";
+    empty.textContent = "No skills in the library yet.";
+    skillSelectedEl.append(empty);
+    const emptyRow = document.createElement("tr");
+    const emptyCell = document.createElement("td");
+    emptyCell.colSpan = 5;
+    emptyCell.className = "pick-empty";
+    emptyCell.textContent = "Nothing to add yet.";
+    emptyRow.append(emptyCell);
+    skillAddTableBody.append(emptyRow);
+    return;
+  }
+
+  const selected = skills.filter((row) => selectedSkillIds.has(row.skillId));
+  const missing = skills.filter((row) => !selectedSkillIds.has(row.skillId));
+
+  if (selected.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "pick-empty";
+    empty.textContent = "No skills selected yet. Add matches from the table below.";
+    skillSelectedEl.append(empty);
+  } else {
+    for (const skill of selected) {
+      const raw = skillScores[skill.skillId] ?? 0;
+      const display = skillDisplayScore(raw);
+      const item = document.createElement("li");
+      item.className = "pick-bullet";
+      item.dataset.skillId = skill.skillId;
+
+      const label = document.createElement("span");
+      label.className = "pick-bullet-label";
+      label.append(document.createTextNode(`${approvalTag(skill.verified)}${skill.skill}`));
+      const meta = document.createElement("span");
+      meta.className = "pick-bullet-meta";
+      meta.textContent = skill.category || "uncategorized";
+      label.append(meta);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "pick-remove";
+      remove.dataset.skillId = skill.skillId;
+      remove.setAttribute("aria-label", `Remove ${skill.skill}`);
+      remove.textContent = "×";
+
+      item.append(
+        scoreMeter(display, keywordScoreTier(display), `Fit ${raw.toFixed(1)} → ${display}`),
+        label,
+        remove,
+      );
+      skillSelectedEl.append(item);
+    }
+  }
+
+  if (missing.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.className = "pick-empty";
+    cell.textContent = "All library skills are already selected.";
+    row.append(cell);
+    skillAddTableBody.append(row);
+    return;
+  }
+
+  for (const skill of missing) {
+    const raw = skillScores[skill.skillId] ?? 0;
+    const display = skillDisplayScore(raw);
+    const approved = isApproved(skill.verified);
+    const row = document.createElement("tr");
+    row.dataset.skillId = skill.skillId;
+
+    const nameCell = document.createElement("td");
+    nameCell.textContent = skill.skill;
+
+    const categoryCell = document.createElement("td");
+    categoryCell.textContent = skill.category || "uncategorized";
+
+    const scoreCell = document.createElement("td");
+    scoreCell.append(
+      scoreMeter(display, keywordScoreTier(display), `Fit ${raw.toFixed(1)} → ${display}`),
+    );
+
+    const statusCell = document.createElement("td");
+    statusCell.textContent = approved ? "Approved" : "Not approved";
+    statusCell.dataset.tone = approved ? "ok" : "warn";
+
+    const actionCell = document.createElement("td");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "pick-add";
+    add.dataset.skillId = skill.skillId;
+    add.textContent = "Add";
+    actionCell.append(add);
+
+    row.append(nameCell, categoryCell, scoreCell, statusCell, actionCell);
+    skillAddTableBody.append(row);
+  }
+}
+
+function renderKeywordPanels(): void {
+  delete matchedKeywordsEl.dataset.empty;
+  keywordSelectedEl.replaceChildren();
+  keywordAddTableBody.replaceChildren();
+
+  const candidates = Array.from(keywordCandidateById.values()).sort(
+    (a, b) => b.score - a.score || a.label.localeCompare(b.label),
+  );
+
+  if (candidates.length === 0) {
+    matchedKeywordsEl.dataset.empty = "true";
+    const empty = document.createElement("li");
+    empty.className = "pick-empty";
+    empty.textContent =
+      "No keyword-bank terms matched the job description. Add bank terms or paste more of the posting.";
+    keywordSelectedEl.append(empty);
+    const emptyRow = document.createElement("tr");
+    const emptyCell = document.createElement("td");
+    emptyCell.colSpan = 4;
+    emptyCell.className = "pick-empty";
+    emptyCell.textContent = "Nothing to add yet.";
+    emptyRow.append(emptyCell);
+    keywordAddTableBody.append(emptyRow);
+    return;
+  }
+
+  const selected = candidates.filter((row) => selectedKeywordIds.has(row.keywordId));
+  const missing = candidates.filter((row) => !selectedKeywordIds.has(row.keywordId));
+
+  if (selected.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "pick-empty";
+    empty.textContent = "No keywords selected yet. Add matches from the table below.";
+    keywordSelectedEl.append(empty);
+  } else {
+    for (const candidate of selected) {
+      const item = document.createElement("li");
+      item.className = "pick-bullet";
+      item.dataset.keywordId = candidate.keywordId;
+
+      const label = document.createElement("span");
+      label.className = "pick-bullet-label";
+      label.textContent = candidate.label;
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "pick-remove";
+      remove.dataset.keywordId = candidate.keywordId;
+      remove.setAttribute("aria-label", `Remove ${candidate.label}`);
+      remove.textContent = "×";
+
+      item.append(scoreMeter(candidate.score, candidate.tier), label, remove);
+      keywordSelectedEl.append(item);
+    }
+  }
+
+  if (missing.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "pick-empty";
+    cell.textContent = "All matched keywords are already selected.";
+    row.append(cell);
+    keywordAddTableBody.append(row);
+    return;
+  }
+
+  for (const candidate of missing) {
+    const row = document.createElement("tr");
+    row.dataset.keywordId = candidate.keywordId;
+
+    const nameCell = document.createElement("td");
+    nameCell.textContent = candidate.label;
+
+    const scoreCell = document.createElement("td");
+    scoreCell.append(scoreMeter(candidate.score, candidate.tier));
+
+    const evidenceCell = document.createElement("td");
+    evidenceCell.textContent = candidate.hasEvidence ? "Evidenced" : "No evidence";
+    evidenceCell.dataset.tone = candidate.hasEvidence ? "ok" : "warn";
+
+    const actionCell = document.createElement("td");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "pick-add";
+    add.dataset.keywordId = candidate.keywordId;
+    add.textContent = "Add";
+    actionCell.append(add);
+
+    row.append(nameCell, scoreCell, evidenceCell, actionCell);
+    keywordAddTableBody.append(row);
+  }
+}
+
 function renderMatch(): void {
   if (!library || !match || !payload) return;
   selectionSection.hidden = false;
@@ -206,65 +458,18 @@ function renderMatch(): void {
     match.selectedSummary?.summaryId,
   );
 
-  skillsEl.replaceChildren();
   const currentMatch = match;
-  const skillScores = currentMatch.skillScores ?? {};
-  const selectedSkillSet = new Set(currentMatch.selectedSkillIds);
-  const skillRows = [...library.skills].sort((a, b) => {
-    const aSelected = selectedSkillSet.has(a.skillId) ? 1 : 0;
-    const bSelected = selectedSkillSet.has(b.skillId) ? 1 : 0;
-    const aScore = skillScores[a.skillId] ?? 0;
-    const bScore = skillScores[b.skillId] ?? 0;
-    const aOk = isApproved(a.verified) ? 1 : 0;
-    const bOk = isApproved(b.verified) ? 1 : 0;
-    return bSelected - aSelected || bScore - aScore || bOk - aOk || a.skill.localeCompare(b.skill);
-  });
-  for (const skill of skillRows) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.value = skill.skillId;
-    const matched = selectedSkillSet.has(skill.skillId);
-    input.checked = matched;
-    const score = skillScores[skill.skillId];
-    const scoreNote =
-      typeof score === "number" && score > 0 ? ` · score ${score.toFixed(1)}` : "";
-    const matchedNote = matched ? " · auto-selected" : "";
-    label.append(
-      input,
-      document.createTextNode(
-        ` ${approvalTag(skill.verified)}${skill.skill} (${skill.category || "uncategorized"})${scoreNote}${matchedNote}`,
-      ),
-    );
-    skillsEl.append(label);
-  }
+  skillById = new Map(library.skills.map((row) => [row.skillId, row]));
+  selectedSkillIds = new Set(currentMatch.selectedSkillIds ?? []);
+  skillScores = { ...(currentMatch.skillScores ?? {}) };
+  skillScoreMax = Math.max(1, ...Object.values(skillScores));
+  renderSkillPanels();
 
-  matchedKeywordsEl.replaceChildren();
-  delete matchedKeywordsEl.dataset.empty;
-  const keywordCandidates = currentMatch.keywordCandidates ?? [];
-  const selectedKeywordSet = new Set(currentMatch.selectedKeywordIds ?? []);
-  if (keywordCandidates.length === 0) {
-    matchedKeywordsEl.dataset.empty = "true";
-    matchedKeywordsEl.textContent =
-      "No keyword-bank terms matched the job description. Add bank terms or paste more of the posting.";
-  } else {
-    for (const candidate of keywordCandidates) {
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = candidate.keywordId;
-      input.dataset.label = candidate.label;
-      const auto = selectedKeywordSet.has(candidate.keywordId);
-      input.checked = auto;
-      const evidenceNote = candidate.hasEvidence ? " · evidenced" : " · no approved evidence yet";
-      const autoNote = auto ? " · auto-selected" : "";
-      label.append(
-        input,
-        document.createTextNode(` ${candidate.label}${evidenceNote}${autoNote}`),
-      );
-      matchedKeywordsEl.append(label);
-    }
-  }
+  keywordCandidateById = new Map(
+    (currentMatch.keywordCandidates ?? []).map((row) => [row.keywordId, row]),
+  );
+  selectedKeywordIds = new Set(currentMatch.selectedKeywordIds ?? []);
+  renderKeywordPanels();
 
   employersEl.replaceChildren();
   for (const employer of currentMatch.employers) {
@@ -665,6 +870,54 @@ async function init(): Promise<void> {
     }
   });
 
+  skillsEl.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const button = target.closest("button");
+    if (!(button instanceof HTMLButtonElement)) return;
+    const skillId = button.dataset.skillId;
+    if (!skillId || !skillById.has(skillId)) return;
+
+    if (button.classList.contains("pick-remove")) {
+      selectedSkillIds.delete(skillId);
+    } else if (button.classList.contains("pick-add")) {
+      selectedSkillIds.add(skillId);
+    } else {
+      return;
+    }
+
+    renderSkillPanels();
+    try {
+      refreshPreview();
+    } catch {
+      // Ignore until library is loaded.
+    }
+  });
+
+  matchedKeywordsEl.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const button = target.closest("button");
+    if (!(button instanceof HTMLButtonElement)) return;
+    const keywordId = button.dataset.keywordId;
+    if (!keywordId || !keywordCandidateById.has(keywordId)) return;
+
+    if (button.classList.contains("pick-remove")) {
+      selectedKeywordIds.delete(keywordId);
+    } else if (button.classList.contains("pick-add")) {
+      selectedKeywordIds.add(keywordId);
+    } else {
+      return;
+    }
+
+    renderKeywordPanels();
+    try {
+      refreshPreview();
+    } catch {
+      // Ignore until library is loaded.
+    }
+  });
+
   saveButton.addEventListener("click", () => {
     void (async () => {
       if (!library || !payload) {
@@ -695,10 +948,6 @@ async function init(): Promise<void> {
         );
         // #region agent log
         {
-          const domChecked = Array.from(
-            skillsEl.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked"),
-          ).map((input) => input.value);
-          const domTotal = skillsEl.querySelectorAll("input[type=checkbox]").length;
           fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
@@ -711,16 +960,14 @@ async function init(): Promise<void> {
               data: {
                 skillIds: selection.skillIds,
                 skillCount: selection.skillIds.length,
-                domChecked,
-                domCheckedCount: domChecked.length,
-                domTotalCheckboxes: domTotal,
+                selectedSkillIds: Array.from(selectedSkillIds),
                 keywordsText: selection.keywordsText,
                 keywordsEmpty: !selection.keywordsText,
                 templateDocId: resumeSettings.templateDocId,
                 librarySkillCount: library.skills.length,
                 matchSelectedSkillIds: match?.selectedSkillIds ?? [],
                 matchedApprovedKeywordCount: match?.matchedApprovedKeywords?.length ?? 0,
-                selectedKeywordIds: match?.selectedKeywordIds ?? [],
+                selectedKeywordIds: Array.from(selectedKeywordIds),
                 keywordsTextLen: selection.keywordsText.length,
                 jdKeywordCount: match?.jdKeywords?.length ?? 0,
               },

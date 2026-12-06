@@ -1,27 +1,47 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Save cover letter</title><link rel="stylesheet" href="style.css"></head>
+<head>
+  <meta charset="utf-8">
+  <title>Save cover letter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
 <body class="profile">
-<main>
-  <h1>Save cover letter to Google Drive</h1>
-  <p id="file-name"></p>
-  <p>Choose where to save it in My Drive. Open a folder, or create a new one in the current folder.</p>
-  <p id="location"></p>
-  <div class="actions">
-    <button id="up" type="button" disabled>Up</button>
-    <button id="refresh" type="button">Refresh</button>
+<div class="sys-rail" aria-hidden="true"></div>
+<header class="sys-header">
+  <div class="sys-meta">
+    <span class="mark">ND-01 · AGENT SYSTEMS</span>
+    <span>SWT / COVER</span>
   </div>
-  <ul id="folders" aria-label="Folders in this location"></ul>
-  <form id="new-folder" class="actions">
-    <input id="new-folder-name" type="text" placeholder="New folder name" aria-label="New folder name" maxlength="255" required>
-    <button type="submit">Create folder here</button>
-  </form>
-  <div class="actions">
-    <button id="save" class="primary" type="button" disabled>Save cover letter here</button>
-    <button id="close" type="button">Close</button>
-    <a id="drive-link" target="_blank" rel="noopener" hidden>Open in Google Drive</a>
+  <div class="sys-title-row">
+    <h1>Save cover letter</h1>
+    <span class="sys-index">03 / DRV</span>
   </div>
-  <p id="status" role="status"></p>
+</header>
+<main class="page-body">
+  <div class="panel">
+    <p class="panel-label"><span>Google Drive</span><span>01</span></p>
+    <p id="file-name" class="lede"></p>
+    <p class="field-hint">Choose where to save it in My Drive. Open a folder, or create a new one in the current folder.</p>
+    <p id="location" class="picker-path"></p>
+    <div class="actions">
+      <button id="up" type="button" disabled>Up</button>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+    <ul id="folders" aria-label="Folders in this location"></ul>
+    <form id="new-folder" class="actions">
+      <input id="new-folder-name" type="text" placeholder="New folder name" aria-label="New folder name" maxlength="255" required>
+      <button type="submit">Create folder here</button>
+    </form>
+    <div class="actions">
+      <button id="save" class="primary" type="button" disabled>Save cover letter here</button>
+      <button id="close" type="button">Close</button>
+      <a id="drive-link" target="_blank" rel="noopener" hidden>Open in Google Drive</a>
+    </div>
+    <p id="status" role="status"></p>
+  </div>
 </main>
 <script type="module" src="dist/save-letter.js"></script>
 </body>
