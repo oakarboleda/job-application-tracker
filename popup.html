@@ -1,38 +1,64 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Job Application Tracker</title><link rel="stylesheet" href="style.css"></head>
+<head>
+  <meta charset="utf-8">
+  <title>Job Application Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
 <body class="popup">
-<header><h1>Job tracker</h1><button id="profile" type="button">Profile</button></header>
-<div class="actions">
-  <button id="capture" type="button">Capture job</button>
-  <button id="fill" type="button">Fill application</button>
-</div>
-<p id="message" role="status"></p>
-<form id="job">
-  <div class="grid">
-    <label>Company<input name="company" required></label>
-    <label>Role<input name="role" required></label>
-    <label>Industry<input name="industry"></label>
-    <label>Location<input name="location"></label>
-    <label>Status<select name="status"><option>Saved</option><option>Applied</option><option>Interviewing</option><option>Offer</option><option>Rejected</option><option>Withdrawn</option></select></label>
-    <label>Interest<select name="interest"><option value="">Unrated</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+<div class="sys-rail" aria-hidden="true"></div>
+<header class="sys-header">
+  <div class="sys-meta">
+    <span class="mark">ND-01 · AGENT SYSTEMS</span>
+    <span>SWT / TRACKER</span>
   </div>
-  <label>Job URL<input type="url" name="url" required></label>
-  <label>Required qualifications<textarea name="requiredQualifications" rows="4" placeholder="From JSON-LD or Readability scrape"></textarea></label>
-  <label>Preferred qualifications<textarea name="preferredQualifications" rows="3" placeholder="From scrape when headings exist"></textarea></label>
-  <label>Full job description<textarea name="jobDescription" rows="4" placeholder="Scraped posting text"></textarea></label>
-  <label>Resume version used<input name="resumeVersion" placeholder="e.g. v2026.12.04.1"></label>
-  <label>Resume Drive URL<input name="resumeUrl" type="url" placeholder="Filled after Prepare resume"></label>
-  <p class="actions">
-    <button id="prepare-resume" type="button">Prepare resume</button>
-    <button id="cover-letter" type="button">Generate cover letter</button>
-  </p>
-  <div class="actions"><button class="primary" type="submit">Save job</button><button id="clear" type="button">New job</button></div>
-</form>
-<section aria-labelledby="saved-heading">
-  <header><h2 id="saved-heading">Saved jobs</h2><button id="export" type="button">Export CSV</button></header>
-  <ul id="jobs"></ul>
-</section>
+  <div class="sys-title-row">
+    <h1>Job tracker</h1>
+    <span class="sys-index">01 / OPS</span>
+  </div>
+  <div class="actions">
+    <button id="profile" type="button">Profile</button>
+  </div>
+</header>
+<div class="page-body">
+  <div class="panel">
+    <p class="panel-label"><span>Acquisition</span><span>02</span></p>
+    <div class="actions">
+      <button id="capture" type="button">Capture job</button>
+      <button id="fill" type="button">Fill application</button>
+    </div>
+    <p id="message" role="status"></p>
+  </div>
+  <form id="job" class="panel">
+    <p class="panel-label"><span>Job record</span><span>03</span></p>
+    <div class="grid">
+      <label>Company<input name="company" required></label>
+      <label>Role<input name="role" required></label>
+      <label>Industry<input name="industry"></label>
+      <label>Location<input name="location"></label>
+      <label>Status<select name="status"><option>Saved</option><option>Applied</option><option>Interviewing</option><option>Offer</option><option>Rejected</option><option>Withdrawn</option></select></label>
+      <label>Interest<select name="interest"><option value="">Unrated</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+    </div>
+    <label>Job URL<input type="url" name="url" required></label>
+    <label>Required qualifications<textarea name="requiredQualifications" rows="4" placeholder="From JSON-LD or Readability scrape"></textarea></label>
+    <label>Preferred qualifications<textarea name="preferredQualifications" rows="3" placeholder="From scrape when headings exist"></textarea></label>
+    <label>Full job description<textarea name="jobDescription" rows="4" placeholder="Scraped posting text"></textarea></label>
+    <label>Resume version used<input name="resumeVersion" placeholder="e.g. v2026.12.04.1"></label>
+    <label>Resume Drive URL<input name="resumeUrl" type="url" placeholder="Filled after Prepare resume"></label>
+    <p class="actions">
+      <button id="prepare-resume" type="button">Prepare resume</button>
+      <button id="cover-letter" type="button">Generate cover letter</button>
+    </p>
+    <div class="actions"><button class="primary" type="submit">Save job</button><button id="clear" type="button">New job</button></div>
+  </form>
+  <section aria-labelledby="saved-heading">
+    <header><h2 id="saved-heading">Saved jobs</h2><button id="export" type="button">Export CSV</button></header>
+    <ul id="jobs"></ul>
+  </section>
+</div>
 <dialog id="cover-letter-dialog" aria-labelledby="cover-letter-heading">
   <h2 id="cover-letter-heading">Cover letter</h2>
   <label>Preview<textarea id="cover-letter-preview" rows="12" readonly></textarea></label>

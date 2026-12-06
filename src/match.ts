@@ -111,6 +111,8 @@ export interface EmployerSelection {
   gap: string | undefined;
 }
 
+export type KeywordScoreTier = "high" | "mid" | "low";
+
 export interface KeywordCandidate {
   keywordId: string;
   label: string;
@@ -118,6 +120,29 @@ export interface KeywordCandidate {
   inJd: boolean;
   /** Supported by an approved bullet or approved skill in the library. */
   hasEvidence: boolean;
+  /** 0–100 fit score for UI gradient (evidence + JD placement). */
+  score: number;
+  tier: KeywordScoreTier;
+}
+
+/** Map a keyword fit score onto the high / mid / low gradient band. */
+export function keywordScoreTier(score: number): KeywordScoreTier {
+  if (score >= 75) return "high";
+  if (score >= 45) return "mid";
+  return "low";
+}
+
+/** Score a JD-linked keyword for selection UI (evidence weighs heaviest). */
+export function scoreKeywordCandidate(input: {
+  inJd: boolean;
+  hasEvidence: boolean;
+  inRequired?: boolean;
+}): number {
+  let score = 0;
+  if (input.inJd) score += 35;
+  if (input.inRequired) score += 15;
+  if (input.hasEvidence) score += 50;
+  return Math.min(100, score);
 }
 
 export interface MatchResult {
@@ -668,6 +693,7 @@ function keywordHasApprovedEvidence(keyword: KeywordRow, library: ContentLibrary
 export function rankKeywordCandidates(
   jdCorpus: string,
   library: ContentLibrary,
+  requiredText = "",
 ): KeywordCandidate[] {
   const candidates: KeywordCandidate[] = [];
   const seen = new Set<string>();
@@ -680,16 +706,20 @@ export function rankKeywordCandidates(
     const key = normalize(label);
     if (!key || seen.has(key)) continue;
     seen.add(key);
+    const hasEvidence = keywordHasApprovedEvidence(keyword, library);
+    const inRequired = terms.some((term) => termMatches(requiredText, term));
+    const score = scoreKeywordCandidate({ inJd: true, hasEvidence, inRequired });
     candidates.push({
       keywordId: keyword.id,
       label,
       inJd: true,
-      hasEvidence: keywordHasApprovedEvidence(keyword, library),
+      hasEvidence,
+      score,
+      tier: keywordScoreTier(score),
     });
   }
   return candidates.sort(
-    (a, b) =>
-      Number(b.hasEvidence) - Number(a.hasEvidence) || a.label.localeCompare(b.label),
+    (a, b) => b.score - a.score || a.label.localeCompare(b.label),
   );
 }
 
@@ -738,7 +768,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
   const jdCorpus = full || required;
   const jdKeywords = extractJdKeywords(jdCorpus, library.keywords);
   const matchedApprovedKeywords = extractMatchedApprovedKeywords(jdCorpus, library.keywords);
-  const keywordCandidates = rankKeywordCandidates(jdCorpus, library);
+  const keywordCandidates = rankKeywordCandidates(jdCorpus, library, required);
   const selectedKeywordIds = keywordCandidates
     .filter((row) => row.hasEvidence)
     .map((row) => row.keywordId);
@@ -753,11 +783,11 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
       .filter((row) => selectedKeywordIds.includes(row.keywordId))
       .map((row) => row.label);
     warnings.push(
-      `Auto-selected ${labels.length} keyword${labels.length === 1 ? "" : "s"} that match the posting and have approved historical evidence: ${labels.slice(0, 12).join(", ")}${labels.length > 12 ? "…" : ""}. You can check additional keywords below.`,
+      `Auto-selected ${labels.length} keyword${labels.length === 1 ? "" : "s"} that match the posting and have approved historical evidence: ${labels.slice(0, 12).join(", ")}${labels.length > 12 ? "…" : ""}. Remove any that do not fit, or add missing ones from the table.`,
     );
   } else if (keywordCandidates.length) {
     warnings.push(
-      "Keywords matched the posting but lack approved bullet/skill evidence. Select any you can support, or leave them unchecked.",
+      "Keywords matched the posting but lack approved bullet/skill evidence. Add any you can support from the table below.",
     );
   }
 
@@ -830,7 +860,7 @@ export function buildMatch(library: ContentLibrary, input: MatchInput): MatchRes
         ? ` Also kept ${baselineAdded} approved Languages/Frontend skill${baselineAdded === 1 ? "" : "s"} as a baseline.`
         : "";
     warnings.push(
-      `Ranked and pre-selected ${rankedSkillIds.length} approved skill${rankedSkillIds.length === 1 ? "" : "s"} from scraped-page relevance${top ? `: ${top}` : ""}.${baselineNote} You can check additional skills below.`,
+      `Ranked and pre-selected ${rankedSkillIds.length} approved skill${rankedSkillIds.length === 1 ? "" : "s"} from scraped-page relevance${top ? `: ${top}` : ""}.${baselineNote} Remove any that do not fit, or add missing ones from the table.`,
     );
   }
 
