@@ -198,10 +198,11 @@ function syncBulletSelectOptions(fieldset: HTMLFieldSetElement): void {
 }
 
 function scoreMeter(score: number, tier: string, title?: string): HTMLElement {
+  const clamped = Math.max(0, Math.min(100, score));
   const meter = document.createElement("span");
   meter.className = "keyword-score";
   meter.dataset.tier = tier;
-  meter.style.setProperty("--score", String(Math.max(0, Math.min(100, score))));
+  meter.style.setProperty("--score", String(clamped));
   meter.title = title || `Score ${score}`;
 
   const value = document.createElement("span");
@@ -210,9 +211,9 @@ function scoreMeter(score: number, tier: string, title?: string): HTMLElement {
 
   const track = document.createElement("span");
   track.className = "keyword-score-track";
-  const fill = document.createElement("span");
-  fill.className = "keyword-score-fill";
-  track.append(fill);
+  const thumb = document.createElement("span");
+  thumb.className = "keyword-score-thumb";
+  track.append(thumb);
 
   meter.append(value, track);
   return meter;
@@ -245,7 +246,7 @@ function renderSkillPanels(): void {
     skillSelectedEl.append(empty);
     const emptyRow = document.createElement("tr");
     const emptyCell = document.createElement("td");
-    emptyCell.colSpan = 5;
+    emptyCell.colSpan = 4;
     emptyCell.className = "pick-empty";
     emptyCell.textContent = "Nothing to add yet.";
     emptyRow.append(emptyCell);
@@ -272,10 +273,12 @@ function renderSkillPanels(): void {
       const label = document.createElement("span");
       label.className = "pick-bullet-label";
       label.append(document.createTextNode(`${approvalTag(skill.verified)}${skill.skill}`));
-      const meta = document.createElement("span");
-      meta.className = "pick-bullet-meta";
-      meta.textContent = skill.category || "uncategorized";
-      label.append(meta);
+      if (skill.category) {
+        const meta = document.createElement("span");
+        meta.className = "pick-bullet-meta";
+        meta.textContent = skill.category;
+        label.append(meta);
+      }
 
       const remove = document.createElement("button");
       remove.type = "button";
@@ -296,7 +299,7 @@ function renderSkillPanels(): void {
   if (missing.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 5;
+    cell.colSpan = 4;
     cell.className = "pick-empty";
     cell.textContent = "All library skills are already selected.";
     row.append(cell);
@@ -307,24 +310,19 @@ function renderSkillPanels(): void {
   for (const skill of missing) {
     const raw = skillScores[skill.skillId] ?? 0;
     const display = skillDisplayScore(raw);
-    const approved = isApproved(skill.verified);
     const row = document.createElement("tr");
     row.dataset.skillId = skill.skillId;
 
     const nameCell = document.createElement("td");
-    nameCell.textContent = skill.skill;
+    nameCell.textContent = `${approvalTag(skill.verified)}${skill.skill}`;
 
     const categoryCell = document.createElement("td");
-    categoryCell.textContent = skill.category || "uncategorized";
+    categoryCell.textContent = skill.category || "—";
 
     const scoreCell = document.createElement("td");
     scoreCell.append(
       scoreMeter(display, keywordScoreTier(display), `Fit ${raw.toFixed(1)} → ${display}`),
     );
-
-    const statusCell = document.createElement("td");
-    statusCell.textContent = approved ? "Approved" : "Not approved";
-    statusCell.dataset.tone = approved ? "ok" : "warn";
 
     const actionCell = document.createElement("td");
     const add = document.createElement("button");
@@ -334,7 +332,7 @@ function renderSkillPanels(): void {
     add.textContent = "Add";
     actionCell.append(add);
 
-    row.append(nameCell, categoryCell, scoreCell, statusCell, actionCell);
+    row.append(nameCell, categoryCell, scoreCell, actionCell);
     skillAddTableBody.append(row);
   }
 }
@@ -357,7 +355,7 @@ function renderKeywordPanels(): void {
     keywordSelectedEl.append(empty);
     const emptyRow = document.createElement("tr");
     const emptyCell = document.createElement("td");
-    emptyCell.colSpan = 4;
+    emptyCell.colSpan = 3;
     emptyCell.className = "pick-empty";
     emptyCell.textContent = "Nothing to add yet.";
     emptyRow.append(emptyCell);
@@ -398,7 +396,7 @@ function renderKeywordPanels(): void {
   if (missing.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 4;
+    cell.colSpan = 3;
     cell.className = "pick-empty";
     cell.textContent = "All matched keywords are already selected.";
     row.append(cell);
@@ -411,14 +409,13 @@ function renderKeywordPanels(): void {
     row.dataset.keywordId = candidate.keywordId;
 
     const nameCell = document.createElement("td");
-    nameCell.textContent = candidate.label;
+    nameCell.textContent = candidate.hasEvidence
+      ? candidate.label
+      : `${candidate.label} · no evidence`;
+    if (!candidate.hasEvidence) nameCell.dataset.tone = "warn";
 
     const scoreCell = document.createElement("td");
     scoreCell.append(scoreMeter(candidate.score, candidate.tier));
-
-    const evidenceCell = document.createElement("td");
-    evidenceCell.textContent = candidate.hasEvidence ? "Evidenced" : "No evidence";
-    evidenceCell.dataset.tone = candidate.hasEvidence ? "ok" : "warn";
 
     const actionCell = document.createElement("td");
     const add = document.createElement("button");
@@ -428,7 +425,7 @@ function renderKeywordPanels(): void {
     add.textContent = "Add";
     actionCell.append(add);
 
-    row.append(nameCell, scoreCell, evidenceCell, actionCell);
+    row.append(nameCell, scoreCell, actionCell);
     keywordAddTableBody.append(row);
   }
 }

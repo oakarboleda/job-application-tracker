@@ -12,12 +12,11 @@
 <div class="sys-rail" aria-hidden="true"></div>
 <header class="sys-header">
   <div class="sys-meta">
-    <span class="mark">ND-01 · AGENT SYSTEMS</span>
-    <span>SWT / RESUME</span>
+    <span class="mark">ND-01</span>
+    <span>Resume</span>
   </div>
   <div class="sys-title-row">
     <h1>Prepare resume</h1>
-    <span class="sys-index">04 / GEN</span>
   </div>
   <div class="actions">
     <button id="close" type="button">Close</button>
@@ -68,33 +67,28 @@
     <p id="warnings" class="warnings"></p>
     <label>Headline<select id="title"></select></label>
     <label>Professional summary<select id="summary"></select></label>
+    <div class="score-legend" aria-hidden="true">
+      <span>Score</span>
+      <div class="score-legend-row">
+        <span>Low</span>
+        <div class="score-legend-bar"></div>
+        <span>High</span>
+      </div>
+    </div>
     <fieldset>
       <legend>Approved skills</legend>
-      <p class="field-hint">Auto-added from JD relevance plus Languages/Frontend baseline. Score rises with required-section and name hits against the posting.</p>
-      <div class="score-legend" aria-hidden="true">
-        <div class="score-legend-meta">
-          <span>Score</span>
-          <span>low → mid → high</span>
-        </div>
-        <div class="score-legend-bar"></div>
-        <div class="score-legend-ticks">
-          <span>Weak fit</span>
-          <span>Partial</span>
-          <span>Strong JD</span>
-        </div>
-      </div>
+      <p class="field-hint">Matched from the posting, plus Languages/Frontend baseline.</p>
       <div id="skills" aria-live="polite">
         <ul id="skill-selected" class="pick-bullets"></ul>
         <div class="pick-add-block">
-          <p class="pick-add-heading">Add missing skills</p>
+          <p class="pick-add-heading">Add</p>
           <div class="pick-add-scroll">
             <table id="skill-add-table" class="pick-add-table">
               <thead>
                 <tr>
                   <th scope="col">Skill</th>
-                  <th scope="col">Category</th>
+                  <th scope="col">Cat</th>
                   <th scope="col">Score</th>
-                  <th scope="col">Status</th>
                   <th scope="col"><span class="visually-hidden">Add</span></th>
                 </tr>
               </thead>
@@ -105,31 +99,18 @@
       </div>
     </fieldset>
     <fieldset>
-      <legend>Keywords for resume</legend>
-      <p class="field-hint">Auto-added when a bank term hits the posting and has approved bullet/skill evidence. Score rises with required-section hits and historical evidence.</p>
-      <div class="score-legend" aria-hidden="true">
-        <div class="score-legend-meta">
-          <span>Score</span>
-          <span>low → mid → high</span>
-        </div>
-        <div class="score-legend-bar"></div>
-        <div class="score-legend-ticks">
-          <span>JD only</span>
-          <span>Required</span>
-          <span>Evidenced</span>
-        </div>
-      </div>
+      <legend>Keywords</legend>
+      <p class="field-hint">Bank terms in the posting with approved evidence are selected first.</p>
       <div id="matched-keywords" aria-live="polite">
         <ul id="keyword-selected" class="pick-bullets"></ul>
         <div class="pick-add-block">
-          <p class="pick-add-heading">Add missing keywords</p>
+          <p class="pick-add-heading">Add</p>
           <div class="pick-add-scroll">
             <table id="keyword-add-table" class="pick-add-table">
               <thead>
                 <tr>
                   <th scope="col">Keyword</th>
                   <th scope="col">Score</th>
-                  <th scope="col">Evidence</th>
                   <th scope="col"><span class="visually-hidden">Add</span></th>
                 </tr>
               </thead>
