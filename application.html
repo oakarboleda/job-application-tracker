@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Application details</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="resume">
+<div class="sys-rail" aria-hidden="true"></div>
+<header class="sys-header">
+  <div class="sys-meta">
+    <span class="mark">ND-01</span>
+    <span>Application</span>
+  </div>
+  <div class="sys-title-row">
+    <h1>Application details</h1>
+  </div>
+  <div class="actions">
+    <button id="close" type="button">Close</button>
+  </div>
+</header>
+
+<div class="page-body">
+  <p id="job-summary" class="lede"></p>
+  <p id="status" role="status">Loading…</p>
+
+  <form id="application-form" class="panel" hidden>
+    <p class="panel-label"><span>Application</span><span>01</span></p>
+    <div class="grid">
+      <label>Company<input name="company" required></label>
+      <label>Role<input name="role" required></label>
+      <label>Status<select name="status"></select></label>
+      <label>Outcome<select name="outcome"></select></label>
+      <label>Date applied<input name="dateApplied" type="date"></label>
+      <label>First response<input name="dateFirstResponse" type="date"></label>
+      <label>Source<select name="source"></select></label>
+      <label>Referral<select name="referral"></select></label>
+      <label>Work mode<select name="workMode"></select></label>
+      <label>Role family<select name="roleFamily"></select></label>
+      <label>Seniority<select name="seniority"></select></label>
+      <label>Salary range<input name="salaryRange" placeholder="e.g. 140–160k"></label>
+      <label>Interest<select name="interest"><option value="">Unrated</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+      <label>Rejection stage<select name="rejectionStage"></select></label>
+      <label>Cover letter<select name="coverLetter"></select></label>
+      <label>Time spent (min)<input name="timeSpentMinutes" inputmode="numeric" placeholder="45"></label>
+      <label>Industry<input name="industry"></label>
+      <label>Location<input name="location"></label>
+    </div>
+    <label>Job URL<input name="url" type="url" required></label>
+    <label>Resume version<input name="resumeVersion"></label>
+    <label>Resume Drive URL<input name="resumeUrl" type="url"></label>
+    <label>Notes<textarea name="notes" rows="3" placeholder="Short free-text notes"></textarea></label>
+    <label>Required qualifications<textarea name="requiredQualifications" rows="3"></textarea></label>
+    <label>Preferred qualifications<textarea name="preferredQualifications" rows="2"></textarea></label>
+    <label>Full job description<textarea name="jobDescription" rows="4"></textarea></label>
+    <div class="actions">
+      <button class="primary" type="submit">Save application</button>
+    </div>
+  </form>
+
+  <section id="events-panel" class="panel" hidden aria-labelledby="events-heading">
+    <p class="panel-label"><span id="events-heading">Event log</span><span>02</span></p>
+    <p class="field-hint">One row per stage or interaction. Use ISO dates and categorical outcomes.</p>
+    <div class="pick-add-scroll">
+      <table id="events-table" class="pick-add-table">
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Type</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Notes</th>
+            <th scope="col"><span class="visually-hidden">Delete</span></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <form id="event-form" class="settings">
+      <p class="pick-add-heading">Add event</p>
+      <div class="grid">
+        <label>Event type<select id="event-type" required></select></label>
+        <label>Event date<input id="event-date" type="date" required></label>
+        <label>Outcome<select id="event-outcome"></select></label>
+      </div>
+      <label>Notes<textarea id="event-notes" rows="2"></textarea></label>
+      <div class="actions">
+        <button class="primary" type="submit">Add event</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<script type="module" src="dist/application.js"></script>
+</body>
+</html>

@@ -546,6 +546,46 @@ fieldset > label {
   border-bottom: 1px solid var(--line);
 }
 
+.sort-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort-header:hover,
+.sort-header:focus-visible {
+  color: var(--ink);
+  background: transparent;
+  outline: none;
+}
+
+.sort-header::after {
+  content: "↕";
+  opacity: 0.35;
+  font-size: 0.85em;
+}
+
+.sort-header[data-dir="asc"]::after {
+  content: "↑";
+  opacity: 1;
+  color: var(--accent);
+}
+
+.sort-header[data-dir="desc"]::after {
+  content: "↓";
+  opacity: 1;
+  color: var(--accent);
+}
+
 .pick-add-table td[data-tone="ok"] {
   color: var(--ink);
 }
@@ -749,6 +789,12 @@ li button {
   min-width: 0;
   border: none;
   border-right: 1px solid var(--line);
+}
+
+.job-row .job-open:nth-child(2) {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
 }
 
 .job-row .job-delete {

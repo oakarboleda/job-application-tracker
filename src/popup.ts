@@ -7,6 +7,20 @@ import type {
   JobRecord,
   ResumePrepPayload,
 } from "./types.js";
+import {
+  JOB_FIELDS,
+  JOB_SOURCE_OPTIONS,
+  JOB_STATUS_OPTIONS,
+  WORK_MODE_OPTIONS,
+  deleteEventsForApplication,
+  emptyJobEntry,
+  fillSelectOptions,
+  loadEvents,
+  loadJobs,
+  normalizeJobRecord,
+  saveEvents,
+  saveJobs,
+} from "./tracking.js";
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -18,14 +32,22 @@ const form = requireElement<HTMLFormElement>("#job");
 const message = requireElement<HTMLParagraphElement>("#message");
 const jobList = requireElement<HTMLUListElement>("#jobs");
 const exportButton = requireElement<HTMLButtonElement>("#export");
+const resumeSavedFlag = requireElement<HTMLParagraphElement>("#resume-saved-flag");
+const openDetailsButton = requireElement<HTMLButtonElement>("#open-details");
+const statusSelect = requireElement<HTMLSelectElement>('select[name="status"]');
+const sourceSelect = requireElement<HTMLSelectElement>('select[name="source"]');
+const workModeSelect = requireElement<HTMLSelectElement>('select[name="workMode"]');
 
-const fields: readonly JobField[] = [
+const popupFields: readonly JobField[] = [
   "company",
   "role",
   "industry",
   "location",
   "status",
   "interest",
+  "dateApplied",
+  "source",
+  "workMode",
   "url",
   "requiredQualifications",
   "preferredQualifications",
@@ -52,11 +74,26 @@ function setFormField(name: string, value: string): void {
   }
 }
 
+function syncResumeSavedFlag(job?: JobRecord): void {
+  const saved = job?.resumeSavedToDrive === true || Boolean(job?.resumeUrl?.trim());
+  resumeSavedFlag.hidden = false;
+  resumeSavedFlag.textContent = `Generated resume saved to Drive: ${saved ? "true" : "false"}`;
+}
+
+function syncDetailsButton(): void {
+  openDetailsButton.hidden = !editingId;
+}
+
 function openJob(job: JobRecord): void {
   editingId = job.id;
-  for (const field of fields) {
+  fillSelectOptions(statusSelect, JOB_STATUS_OPTIONS, job.status || "Saved", "Status…");
+  fillSelectOptions(sourceSelect, JOB_SOURCE_OPTIONS, job.source);
+  fillSelectOptions(workModeSelect, WORK_MODE_OPTIONS, job.workMode);
+  for (const field of popupFields) {
     setFormField(field, job[field] ?? "");
   }
+  syncResumeSavedFlag(job);
+  syncDetailsButton();
 }
 
 async function deleteJob(jobId: string): Promise<void> {
@@ -66,11 +103,18 @@ async function deleteJob(jobId: string): Promise<void> {
   if (!window.confirm(`Delete saved job “${label}”? This cannot be undone.`)) return;
 
   const next = jobs.filter((row) => row.id !== jobId);
-  await chrome.storage.local.set({ jobs: next });
+  await saveJobs(next);
   jobs = next;
+  const events = deleteEventsForApplication(await loadEvents(), jobId);
+  await saveEvents(events);
   if (editingId === jobId) {
     editingId = undefined;
     form.reset();
+    fillSelectOptions(statusSelect, JOB_STATUS_OPTIONS, "Saved", "Status…");
+    fillSelectOptions(sourceSelect, JOB_SOURCE_OPTIONS, "");
+    fillSelectOptions(workModeSelect, WORK_MODE_OPTIONS, "");
+    resumeSavedFlag.hidden = true;
+    syncDetailsButton();
   }
   renderJobs();
   show("Job deleted.");
@@ -92,6 +136,14 @@ function renderJobs(): void {
       show("Editing saved job.");
     });
 
+    const detailsButton = document.createElement("button");
+    detailsButton.type = "button";
+    detailsButton.className = "job-open";
+    detailsButton.textContent = "Details";
+    detailsButton.addEventListener("click", () => {
+      void chrome.tabs.create({ url: chrome.runtime.getURL(`application.html#${job.id}`) });
+    });
+
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
     deleteButton.className = "job-delete";
@@ -103,7 +155,7 @@ function renderJobs(): void {
       });
     });
 
-    row.append(openButton, deleteButton);
+    row.append(openButton, detailsButton, deleteButton);
     jobList.append(row);
   }
 }
@@ -175,7 +227,6 @@ async function scrapeActiveJobPage(): Promise<CapturedJob> {
     const raced = await Promise.race([
       scrapePromise,
       new Promise<typeof timedOut>((resolve) => {
-        // SPA hydration wait (~7s) + Readability; never leave Capture hung.
         setTimeout(() => resolve(timedOut), 12000);
       }),
     ]);
@@ -196,19 +247,39 @@ async function scrapeActiveJobPage(): Promise<CapturedJob> {
 }
 
 async function persistJob(entry: JobEntry): Promise<JobRecord> {
-  const saved = await getSavedJobs();
+  const saved = await loadJobs();
   const sameUrl = saved.find((job) => job.url === entry.url);
   if (editingId && sameUrl && sameUrl.id !== editingId) {
     throw new Error("Another saved job already uses this URL.");
   }
   const id = editingId ?? sameUrl?.id ?? crypto.randomUUID();
-  const record: JobRecord = { ...entry, id };
+  const previous = saved.find((job) => job.id === id);
+  const record = normalizeJobRecord({
+    ...emptyMergedEntry(previous, entry),
+    id,
+    resumeSavedToDrive: previous?.resumeSavedToDrive === true,
+  });
+  if (!record) throw new Error("Could not save the job.");
   const next = [record, ...saved.filter((job) => job.id !== id)];
-  await chrome.storage.local.set({ jobs: next });
+  await saveJobs(next);
   jobs = next;
   openJob(record);
   renderJobs();
   return record;
+}
+
+/** Merge popup form values onto previous full record so detail-only fields survive. */
+function emptyMergedEntry(previous: JobRecord | undefined, entry: JobEntry): JobEntry {
+  const merged = previous ? { ...previous } : emptyJobEntry();
+  for (const field of popupFields) {
+    merged[field] = entry[field] ?? "";
+  }
+  if (previous) {
+    for (const field of JOB_FIELDS) {
+      if (!popupFields.includes(field)) merged[field] = previous[field] ?? "";
+    }
+  }
+  return merged;
 }
 
 function bind(selector: string, eventName: string, handler: (event: Event) => unknown): void {
@@ -230,9 +301,14 @@ function csvCell(value: unknown): string {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-async function getSavedJobs(): Promise<JobRecord[]> {
-  const stored: Record<string, unknown> = await chrome.storage.local.get("jobs");
-  return Array.isArray(stored.jobs) ? (stored.jobs as JobRecord[]) : [];
+function downloadCsv(filename: string, rows: string[][]): void {
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function getApplicant(): Promise<ApplicantProfile | undefined> {
@@ -247,24 +323,19 @@ function readJobForm(): JobEntry {
     const value = data.get(field);
     return typeof value === "string" ? value.trim() : "";
   };
-  return {
-    company: get("company"),
-    role: get("role"),
-    industry: get("industry"),
-    location: get("location"),
-    status: get("status"),
-    interest: get("interest"),
-    url: get("url"),
-    requiredQualifications: get("requiredQualifications"),
-    preferredQualifications: get("preferredQualifications"),
-    jobDescription: get("jobDescription"),
-    resumeVersion: get("resumeVersion"),
-    resumeUrl: get("resumeUrl"),
-  };
+  const entry = Object.fromEntries(JOB_FIELDS.map((field) => [field, ""])) as JobEntry;
+  for (const field of popupFields) {
+    entry[field] = get(field);
+  }
+  return entry;
 }
 
 async function init(): Promise<void> {
-  jobs = await getSavedJobs();
+  jobs = await loadJobs();
+  await saveJobs(jobs);
+  fillSelectOptions(statusSelect, JOB_STATUS_OPTIONS, "Saved", "Status…");
+  fillSelectOptions(sourceSelect, JOB_SOURCE_OPTIONS, "");
+  fillSelectOptions(workModeSelect, WORK_MODE_OPTIONS, "");
   renderJobs();
 
   bind("#profile", "click", async () => {
@@ -273,6 +344,15 @@ async function init(): Promise<void> {
   bind("#clear", "click", () => {
     editingId = undefined;
     form.reset();
+    fillSelectOptions(statusSelect, JOB_STATUS_OPTIONS, "Saved", "Status…");
+    fillSelectOptions(sourceSelect, JOB_SOURCE_OPTIONS, "");
+    fillSelectOptions(workModeSelect, WORK_MODE_OPTIONS, "");
+    resumeSavedFlag.hidden = true;
+    syncDetailsButton();
+  });
+  bind("#open-details", "click", async () => {
+    if (!editingId) throw new Error("Save or open a job first.");
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`application.html#${editingId}`) });
   });
   bind("#capture", "click", async () => {
     const captured = await scrapeActiveJobPage();
@@ -304,10 +384,14 @@ async function init(): Promise<void> {
     }
     editingId = undefined;
     form.reset();
+    fillSelectOptions(statusSelect, JOB_STATUS_OPTIONS, "Saved", "Status…");
+    fillSelectOptions(sourceSelect, JOB_SOURCE_OPTIONS, "");
+    fillSelectOptions(workModeSelect, WORK_MODE_OPTIONS, "");
     for (const field of formFields) {
       const value = captured[field as keyof CapturedJob];
       if (typeof value === "string") setFormField(field, value);
     }
+    syncDetailsButton();
     show(
       captured.descriptionSource === "json-ld"
         ? "Captured from JSON-LD. Review before saving."
@@ -340,17 +424,12 @@ async function init(): Promise<void> {
     const button = requireElement<HTMLButtonElement>("#prepare-resume");
     button.disabled = true;
     try {
-      // Immediate feedback: bind() clears the status before this handler runs.
-      // Do not re-scrape here — inject hangs on some boards and used to make
-      // Prepare look dead (empty status, no tab). Use Scrape on the prep page.
       show("Opening resume prep…");
       const entry = readJobForm();
       if (!entry.company || !entry.role || !entry.url) {
         throw new Error("Enter company, role, and job URL first (or Capture a posting).");
       }
       entry.url = jobUrl(entry.url);
-      // Auto-save so Capture → Prepare works for new postings without a
-      // separate Save click (existing jobs already matched after Capture).
       const record = await persistJob(entry);
       const id = crypto.randomUUID();
       const key = `resume-prep:${id}`;
@@ -430,29 +509,37 @@ ${signature}`;
       submit.disabled = false;
     }
   });
-  bind("#export", "click", () => {
-    const header = [
-      "Company",
-      "Role",
-      "Industry",
-      "Location",
-      "Status",
-      "Interest",
-      "Job URL",
-      "Required qualifications",
-      "Preferred qualifications",
-      "Job description",
-      "Resume version used",
-      "Resume Drive URL",
+  bind("#export", "click", async () => {
+    const appHeader = [
+      "application_id",
+      ...JOB_FIELDS,
+      "resumeSavedToDrive",
     ];
-    const rows = [header, ...jobs.map((job) => fields.map((field) => job[field] ?? ""))];
-    const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "job-applications.csv";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const appRows = [
+      appHeader,
+      ...jobs.map((job) => [
+        job.id,
+        ...JOB_FIELDS.map((field) => job[field] ?? ""),
+        job.resumeSavedToDrive === true ? "true" : "false",
+      ]),
+    ];
+    downloadCsv("job-applications.csv", appRows);
+
+    const allEvents = await loadEvents();
+    const eventHeader = ["event_id", "application_id", "event_type", "event_date", "outcome", "notes"];
+    const eventRows = [
+      eventHeader,
+      ...allEvents.map((event) => [
+        event.eventId,
+        event.applicationId,
+        event.eventType,
+        event.eventDate,
+        event.outcome,
+        event.notes,
+      ]),
+    ];
+    downloadCsv("job-application-events.csv", eventRows);
+    show("Exported applications and events CSV files.");
   });
 }
 
