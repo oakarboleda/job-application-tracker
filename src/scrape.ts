@@ -123,6 +123,24 @@ export function descriptionFromJsonLd(posting: Record<string, unknown> | null): 
   return /<[^>]+>/.test(raw) ? htmlToPlainText(raw) : normalizeScrapedText(raw);
 }
 
+/** Job-board brands that look like companies in og:site_name but are not employers. */
+const BOARD_SITE_NAMES =
+  /^(linkedin|indeed|glassdoor|ziprecruiter|monster|simplyhired|wellfound|angelList|levels\.?fyi|builtin|dice|careerbuilder|reed|totaljobs|otys|greenhouse|lever|workday|ashby|icims|smartrecruiters|jobvite|bamboohr|workable|teamtailor|recruitee|personio|rippling|greenhouse software)$/i;
+
+export function companyFromHiringOrganization(hiringOrg: unknown): string {
+  if (typeof hiringOrg === "string") return clean(hiringOrg);
+  if (!hiringOrg || typeof hiringOrg !== "object") return "";
+  const org = hiringOrg as Record<string, unknown>;
+  return clean(org.name) || clean(org.legalName);
+}
+
+export function usableCompanyHint(hint: string): string {
+  const value = clean(hint);
+  if (!value) return "";
+  if (BOARD_SITE_NAMES.test(value)) return "";
+  return value;
+}
+
 export function buildCapturedJob(input: {
   posting: Record<string, unknown> | null;
   h1: string;
@@ -131,6 +149,8 @@ export function buildCapturedJob(input: {
   /** Prefer JSON-LD description; pass Readability/main text as fallback. */
   descriptionText: string;
   descriptionSource: "json-ld" | "readability" | "none";
+  /** Soft fallbacks (e.g. og:site_name) when JSON-LD hiringOrganization is missing. */
+  companyHints?: string[];
 }): CapturedJob {
   const { posting } = input;
   const title = clean(posting?.title) || input.h1 || input.ogTitle;
@@ -163,10 +183,10 @@ export function buildCapturedJob(input: {
     // Keep original URL.
   }
 
-  const hiringOrg = posting?.hiringOrganization;
-  const company = clean(
-    hiringOrg && typeof hiringOrg === "object" ? (hiringOrg as Record<string, unknown>).name : "",
-  );
+  const company =
+    companyFromHiringOrganization(posting?.hiringOrganization) ||
+    (input.companyHints ?? []).map(usableCompanyHint).find(Boolean) ||
+    "";
 
   const split = splitJobDescription(input.descriptionText);
 

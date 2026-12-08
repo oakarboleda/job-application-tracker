@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildCapturedJob,
+  companyFromHiringOrganization,
   descriptionFromJsonLd,
   findJobPosting,
   htmlToPlainText,
   splitJobDescription,
+  usableCompanyHint,
 } from "./scrape.js";
 
 test("findJobPosting locates JobPosting in @graph", () => {
@@ -96,4 +98,43 @@ test("buildCapturedJob marks json-ld source and cleans tracking params", () => {
 
 test("htmlToPlainText keeps bullets", () => {
   assert.match(htmlToPlainText("<li>One</li><li>Two</li>"), /• One/);
+});
+
+test("companyFromHiringOrganization accepts string or object", () => {
+  assert.equal(companyFromHiringOrganization("Acme"), "Acme");
+  assert.equal(companyFromHiringOrganization({ name: "Acme Labs" }), "Acme Labs");
+  assert.equal(companyFromHiringOrganization({ legalName: "Acme LLC" }), "Acme LLC");
+  assert.equal(companyFromHiringOrganization(null), "");
+});
+
+test("usableCompanyHint rejects job-board site names", () => {
+  assert.equal(usableCompanyHint("LinkedIn"), "");
+  assert.equal(usableCompanyHint("Greenhouse"), "");
+  assert.equal(usableCompanyHint("Straight Arrow News"), "Straight Arrow News");
+});
+
+test("buildCapturedJob falls back to company hints when JSON-LD has no employer", () => {
+  const captured = buildCapturedJob({
+    posting: { "@type": "JobPosting", title: "Engineer" },
+    h1: "Engineer",
+    ogTitle: "",
+    url: "https://example.com/jobs/1",
+    descriptionText: "Required qualifications:\n• TypeScript",
+    descriptionSource: "json-ld",
+    companyHints: ["LinkedIn", "Acme"],
+  });
+  assert.equal(captured.company, "Acme");
+});
+
+test("buildCapturedJob leaves company empty when nothing usable is found", () => {
+  const captured = buildCapturedJob({
+    posting: { "@type": "JobPosting", title: "Engineer" },
+    h1: "Engineer",
+    ogTitle: "",
+    url: "https://example.com/jobs/1",
+    descriptionText: "Hello",
+    descriptionSource: "none",
+    companyHints: ["Indeed"],
+  });
+  assert.equal(captured.company, "");
 });

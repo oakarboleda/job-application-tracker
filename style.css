@@ -127,6 +127,21 @@ body {
   line-height: 1.15;
 }
 
+.sys-profile-link {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+  border-bottom: 1px solid var(--accent);
+  padding-bottom: 1px;
+}
+
+.sys-profile-link:hover {
+  color: var(--accent);
+}
+
 .sys-index {
   font-size: 0.7rem;
   letter-spacing: 0.08em;
@@ -784,6 +799,18 @@ button:hover {
   margin: 8px 0;
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+.company-needed {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.company-needed-warn {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 section {
