@@ -1,3 +1,10 @@
+/**
+ * @deprecated Quarantined for companion auth.
+ * CareerSift Companion signs in with a Laravel Sanctum token only.
+ * Google Drive/Docs/Sheets OAuth runs on CareerSift for that Laravel user.
+ * These helpers remain for legacy unit tests of docs/sheets helpers; do not
+ * call them from popup or any companion auth path.
+ */
 import { GOOGLE_OAUTH_CLIENT_ID } from "./config.js";
 
 const tokenRefreshMarginMs = 60_000;
@@ -39,10 +46,15 @@ export async function peekAccessToken(scopes: readonly string[]): Promise<string
 }
 
 /**
- * Signs in with Google through chrome.identity.launchWebAuthFlow (implicit grant).
- * The token is cached in session storage, keyed by the sorted scope set.
+ * Legacy Google implicit-grant helper. Not used for Companion Sign in.
+ * Prefer CareerSift server-side Google OAuth bound to the Laravel user.
  */
 export async function getAccessToken(scopes: readonly string[]): Promise<string> {
+  if (!GOOGLE_OAUTH_CLIENT_ID) {
+    throw new Error(
+      "Google OAuth is not available in the CareerSift Companion. Sign in to CareerSift and connect Google Drive in résumé settings.",
+    );
+  }
   if (scopes.length === 0) throw new Error("At least one Google OAuth scope is required.");
 
   const key = cacheKeyFor(scopes);

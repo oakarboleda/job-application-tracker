@@ -1,26 +1,45 @@
+export type CareerSiftUser = {
+  id: number;
+  name: string;
+  email: string;
+};
+
 export type CareerSiftConfig = {
   apiBaseUrl: string;
   appBaseUrl: string;
   token: string | null;
+  user: CareerSiftUser | null;
 };
 
 const STORAGE_KEY = "careersift";
+
+const defaults = (): CareerSiftConfig => ({
+  apiBaseUrl: "http://127.0.0.1:8000/api/v1",
+  appBaseUrl: "http://127.0.0.1:8000",
+  token: null,
+  user: null,
+});
 
 export async function loadCareerSiftConfig(): Promise<CareerSiftConfig> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const value = stored[STORAGE_KEY];
   if (!value || typeof value !== "object") {
-    return {
-      apiBaseUrl: "http://127.0.0.1:8000/api/v1",
-      appBaseUrl: "http://127.0.0.1:8000",
-      token: null,
-    };
+    return defaults();
   }
   const record = value as Partial<CareerSiftConfig>;
+  const user =
+    record.user &&
+    typeof record.user === "object" &&
+    typeof (record.user as CareerSiftUser).id === "number" &&
+    typeof (record.user as CareerSiftUser).email === "string"
+      ? (record.user as CareerSiftUser)
+      : null;
+
   return {
-    apiBaseUrl: typeof record.apiBaseUrl === "string" ? record.apiBaseUrl : "http://127.0.0.1:8000/api/v1",
-    appBaseUrl: typeof record.appBaseUrl === "string" ? record.appBaseUrl : "http://127.0.0.1:8000",
+    apiBaseUrl: typeof record.apiBaseUrl === "string" ? record.apiBaseUrl : defaults().apiBaseUrl,
+    appBaseUrl: typeof record.appBaseUrl === "string" ? record.appBaseUrl : defaults().appBaseUrl,
     token: typeof record.token === "string" ? record.token : null,
+    user,
   };
 }
 
@@ -28,15 +47,12 @@ export async function saveCareerSiftConfig(config: CareerSiftConfig): Promise<vo
   await chrome.storage.local.set({ [STORAGE_KEY]: config });
 }
 
-export async function clearCareerSiftToken(): Promise<void> {
+export async function clearCareerSiftSessionLocal(): Promise<void> {
   const config = await loadCareerSiftConfig();
-  await saveCareerSiftConfig({ ...config, token: null });
+  await saveCareerSiftConfig({ ...config, token: null, user: null });
 }
 
-export async function careersiftFetch<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export async function careersiftFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const config = await loadCareerSiftConfig();
   if (!config.token) {
     throw new Error("Sign in to CareerSift first.");
@@ -66,7 +82,16 @@ export async function careersiftFetch<T>(
   return payload as T;
 }
 
-export async function signInWithCareerSift(): Promise<void> {
+export async function fetchCareerSiftUser(): Promise<CareerSiftUser> {
+  const payload = await careersiftFetch<{ user: CareerSiftUser }>("/me");
+  return payload.user;
+}
+
+/**
+ * Sign in as a CareerSift Laravel user. Opens CareerSift login/authorize in a web auth flow
+ * and stores the Sanctum PAT issued for that user. Google OAuth is never used here.
+ */
+export async function signInWithCareerSift(): Promise<CareerSiftUser> {
   const config = await loadCareerSiftConfig();
   const redirectUri = chrome.identity.getRedirectURL();
   const connectUrl = new URL(`${config.appBaseUrl.replace(/\/$/, "")}/extension/connect`);
@@ -81,14 +106,18 @@ export async function signInWithCareerSift(): Promise<void> {
     throw new Error("CareerSift sign-in was cancelled.");
   }
 
-  const hash = new URL(responseUrl).hash.replace(/^#/, "");
-  const params = new URLSearchParams(hash);
+  const parsed = new URL(responseUrl);
+  const hash = parsed.hash.replace(/^#/, "");
+  const params = new URLSearchParams(hash || parsed.search.replace(/^\?/, ""));
   const token = params.get("access_token");
   if (!token) {
-    throw new Error("CareerSift did not return an access token. Paste a token from the connect page if needed.");
+    throw new Error("CareerSift did not return an access token for this Laravel user.");
   }
 
-  await saveCareerSiftConfig({ ...config, token });
+  await saveCareerSiftConfig({ ...config, token, user: null });
+  const user = await fetchCareerSiftUser();
+  await saveCareerSiftConfig({ ...config, token, user });
+  return user;
 }
 
 export async function revokeCareerSiftSession(): Promise<void> {
@@ -97,5 +126,5 @@ export async function revokeCareerSiftSession(): Promise<void> {
   } catch {
     // Still clear local token if the server revoke fails.
   }
-  await clearCareerSiftToken();
+  await clearCareerSiftSessionLocal();
 }

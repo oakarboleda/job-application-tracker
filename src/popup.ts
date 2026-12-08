@@ -3,6 +3,7 @@ import { scrapeActiveJobPage } from "./scrape-active.js";
 import type { ApplicantProfile, CapturedJob } from "./types.js";
 import {
   careersiftFetch,
+  fetchCareerSiftUser,
   loadCareerSiftConfig,
   revokeCareerSiftSession,
   saveCareerSiftConfig,
@@ -23,25 +24,37 @@ const message = requireElement<HTMLParagraphElement>("#message");
 const authStatus = requireElement<HTMLParagraphElement>("#auth-status");
 const apiBaseInput = requireElement<HTMLInputElement>("#api-base");
 const appBaseInput = requireElement<HTMLInputElement>("#app-base");
-const tokenInput = requireElement<HTMLInputElement>("#token");
 
 async function refreshAuthStatus(): Promise<void> {
   const config = await loadCareerSiftConfig();
   apiBaseInput.value = config.apiBaseUrl;
   appBaseInput.value = config.appBaseUrl;
-  tokenInput.value = config.token ?? "";
-  authStatus.textContent = config.token ? "Signed in to CareerSift." : "Not signed in.";
+
+  if (!config.token) {
+    authStatus.textContent = "Not signed in. Sign in with your CareerSift Laravel account.";
+    return;
+  }
+
+  try {
+    const user = config.user ?? (await fetchCareerSiftUser());
+    if (!config.user) {
+      await saveCareerSiftConfig({ ...config, user });
+    }
+    authStatus.textContent = `Signed in as ${user.email} (CareerSift user #${user.id}).`;
+  } catch {
+    authStatus.textContent = "Saved token is invalid. Sign in again.";
+  }
 }
 
 async function saveEndpoints(): Promise<void> {
   const config = await loadCareerSiftConfig();
   await saveCareerSiftConfig({
+    ...config,
     apiBaseUrl: apiBaseInput.value.trim() || config.apiBaseUrl,
     appBaseUrl: appBaseInput.value.trim() || config.appBaseUrl,
-    token: tokenInput.value.trim() || config.token,
   });
   await refreshAuthStatus();
-  message.textContent = "CareerSift connection settings saved.";
+  message.textContent = "CareerSift endpoints saved.";
 }
 
 async function captureJob(): Promise<void> {
@@ -115,8 +128,7 @@ async function prepareResume(): Promise<void> {
   });
 
   const prepUrl =
-    capture.application?.resume_prep_url ??
-    `${config.appBaseUrl.replace(/\/$/, "")}/tracker`;
+    capture.application?.resume_prep_url ?? `${config.appBaseUrl.replace(/\/$/, "")}/tracker`;
   await chrome.tabs.create({ url: prepUrl });
 }
 
@@ -164,9 +176,9 @@ async function importLocalData(): Promise<void> {
 bind("#sign-in", "click", async () => {
   try {
     await saveEndpoints();
-    await signInWithCareerSift();
+    const user = await signInWithCareerSift();
     await refreshAuthStatus();
-    message.textContent = "Signed in.";
+    message.textContent = `Signed in as ${user.email}.`;
   } catch (error) {
     message.textContent = error instanceof Error ? error.message : "Sign-in failed.";
   }
