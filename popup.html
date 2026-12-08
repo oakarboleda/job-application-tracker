@@ -22,15 +22,19 @@
 <div class="page-body">
   <div class="panel">
     <p class="panel-label"><span>Account</span><span>01</span></p>
-    <label>API base<input id="api-base" type="url" placeholder="http://127.0.0.1:8000/api/v1"></label>
-    <label>App URL<input id="app-base" type="url" placeholder="http://127.0.0.1:8000"></label>
-    <label>Token (optional paste)<input id="token" type="password" autocomplete="off"></label>
+    <p id="auth-status" role="status">Checking…</p>
     <div class="actions">
       <button id="sign-in" type="button">Sign in</button>
       <button id="sign-out" type="button">Sign out</button>
-      <button id="save-connection" type="button">Save connection</button>
     </div>
-    <p id="auth-status" role="status">Checking…</p>
+    <details id="dev-connection">
+      <summary>Connection settings</summary>
+      <label>API base<input id="api-base" type="url" placeholder="http://127.0.0.1:8000/api/v1"></label>
+      <label>App URL<input id="app-base" type="url" placeholder="http://127.0.0.1:8000"></label>
+      <div class="actions">
+        <button id="save-connection" type="button">Save endpoints</button>
+      </div>
+    </details>
   </div>
 
   <div class="panel">
