@@ -1,9 +1,9 @@
 {
   "name": "job-application-tracker",
-  "version": "0.1.22",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Fill application contact fields and track jobs from your browser.",
+  "description": "CareerSift Chrome companion: capture jobs and autofill applications from the active tab.",
   "scripts": {
     "generate:config": "node scripts/generate-config.mjs",
     "generate:anti-slop": "node scripts/generate-anti-slop.mjs",
