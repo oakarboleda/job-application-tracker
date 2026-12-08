@@ -38,8 +38,11 @@
       <label>Role<input name="role" required></label>
       <label>Industry<input name="industry"></label>
       <label>Location<input name="location"></label>
-      <label>Status<select name="status"><option>Saved</option><option>Applied</option><option>Interviewing</option><option>Offer</option><option>Rejected</option><option>Withdrawn</option></select></label>
+      <label>Status<select name="status"></select></label>
       <label>Interest<select name="interest"><option value="">Unrated</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+      <label>Date applied<input name="dateApplied" type="date"></label>
+      <label>Source<select name="source"></select></label>
+      <label>Work mode<select name="workMode"></select></label>
     </div>
     <label>Job URL<input type="url" name="url" required></label>
     <label>Required qualifications<textarea name="requiredQualifications" rows="4" placeholder="From JSON-LD or Readability scrape"></textarea></label>
@@ -47,9 +50,11 @@
     <label>Full job description<textarea name="jobDescription" rows="4" placeholder="Scraped posting text"></textarea></label>
     <label>Resume version used<input name="resumeVersion" placeholder="e.g. v2026.12.04.1"></label>
     <label>Resume Drive URL<input name="resumeUrl" type="url" placeholder="Filled after Prepare resume"></label>
+    <p id="resume-saved-flag" class="field-hint" hidden>Generated resume saved to Drive: false</p>
     <p class="actions">
       <button id="prepare-resume" type="button">Prepare resume</button>
       <button id="cover-letter" type="button">Generate cover letter</button>
+      <button id="open-details" type="button" hidden>Open details</button>
     </p>
     <div class="actions"><button class="primary" type="submit">Save job</button><button id="clear" type="button">New job</button></div>
   </form>

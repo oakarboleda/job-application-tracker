@@ -25,12 +25,40 @@ export type JobField =
   | "preferredQualifications"
   | "jobDescription"
   | "resumeVersion"
-  | "resumeUrl";
+  | "resumeUrl"
+  | "dateApplied"
+  | "source"
+  | "referral"
+  | "workMode"
+  | "roleFamily"
+  | "seniority"
+  | "salaryRange"
+  | "dateFirstResponse"
+  | "rejectionStage"
+  | "outcome"
+  | "coverLetter"
+  | "timeSpentMinutes"
+  | "notes";
 
 export type JobEntry = Record<JobField, string>;
 
 export interface JobRecord extends JobEntry {
   id: string;
+  /**
+   * True only after a generated resume was successfully saved to Google Drive.
+   * Gates the “Mark as Applied” action; does not change status by itself.
+   */
+  resumeSavedToDrive?: boolean;
+}
+
+/** One interaction / stage in an application funnel. */
+export interface ApplicationEvent {
+  eventId: string;
+  applicationId: string;
+  eventType: string;
+  eventDate: string;
+  outcome: string;
+  notes: string;
 }
 
 export interface ResumePrepPayload {
@@ -41,6 +69,13 @@ export interface ResumePrepPayload {
   requiredQualifications: string;
   preferredQualifications: string;
   jobDescription: string;
+}
+
+/** Hand-off from Prepare resume → Approved selections after a successful match. */
+export interface ResumeSelectionsPayload {
+  job: ResumePrepPayload;
+  requiredText: string;
+  preferredText: string;
 }
 
 export interface CapturedJob {

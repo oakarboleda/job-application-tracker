@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Approved selections</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="resume">
+<div class="sys-rail" aria-hidden="true"></div>
+<header class="sys-header">
+  <div class="sys-meta">
+    <span class="mark">ND-01</span>
+    <span>Resume · Selections</span>
+  </div>
+  <div class="sys-title-row">
+    <h1>Approved selections</h1>
+  </div>
+  <div class="actions">
+    <button id="back" type="button">Back</button>
+    <button id="close" type="button">Close</button>
+  </div>
+</header>
+
+<div class="page-body">
+  <p id="job-summary" class="lede"></p>
+  <p id="status" role="status">Loading selections…</p>
+
+  <section id="selection" class="panel" hidden aria-labelledby="selection-heading">
+    <p class="panel-label"><span id="selection-heading">Approved selections</span><span>02</span></p>
+    <p id="warnings" class="warnings"></p>
+    <label>Headline<select id="title"></select></label>
+    <label>Professional summary<select id="summary"></select></label>
+    <div class="score-legend" aria-hidden="true">
+      <span>Score</span>
+      <div class="score-legend-row">
+        <span>Low</span>
+        <div class="score-legend-bar"></div>
+        <span>High</span>
+      </div>
+    </div>
+    <fieldset>
+      <legend>Approved skills</legend>
+      <p class="field-hint">Matched from the posting, plus Languages/Frontend baseline.</p>
+      <div id="skills" aria-live="polite">
+        <ul id="skill-selected" class="pick-bullets"></ul>
+        <div class="pick-add-block">
+          <p class="pick-add-heading">Add</p>
+          <div class="pick-add-scroll">
+            <table id="skill-add-table" class="pick-add-table">
+              <thead>
+                <tr>
+                  <th scope="col" aria-sort="none">
+                    <button type="button" class="sort-header" data-sort="skill">Skill</button>
+                  </th>
+                  <th scope="col" aria-sort="none">
+                    <button type="button" class="sort-header" data-sort="category">Category</button>
+                  </th>
+                  <th scope="col" aria-sort="descending">
+                    <button type="button" class="sort-header" data-sort="score">Score</button>
+                  </th>
+                  <th scope="col"><span class="visually-hidden">Add</span></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Keywords</legend>
+      <p class="field-hint">Bank terms in the posting with approved evidence are selected first.</p>
+      <div id="matched-keywords" aria-live="polite">
+        <ul id="keyword-selected" class="pick-bullets"></ul>
+        <div class="pick-add-block">
+          <p class="pick-add-heading">Add</p>
+          <div class="pick-add-scroll">
+            <table id="keyword-add-table" class="pick-add-table">
+              <thead>
+                <tr>
+                  <th scope="col">Keyword</th>
+                  <th scope="col">Score</th>
+                  <th scope="col"><span class="visually-hidden">Add</span></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+    <div id="employers"></div>
+    <fieldset>
+      <legend>Destination folder</legend>
+      <label><input type="radio" name="destination" value="default" checked> <span id="default-folder-label">Default generated-resumes folder</span></label>
+      <label id="beside-source-label" hidden><input type="radio" name="destination" value="beside-source"> <span id="beside-source-text">Save beside source</span></label>
+      <label><input type="radio" name="destination" value="custom"> Custom folder from Drive
+        <span id="custom-folder-label" class="picker-value">Not selected</span>
+        <input id="custom-folder" type="hidden">
+        <button id="pick-custom-folder" type="button">Choose from Drive</button>
+      </label>
+    </fieldset>
+
+    <dialog id="drive-picker" aria-labelledby="drive-picker-heading">
+      <h2 id="drive-picker-heading">Choose destination folder</h2>
+      <p id="drive-picker-path" class="picker-path"></p>
+      <p id="drive-picker-status" role="status"></p>
+      <ul id="drive-picker-list" class="drive-list"></ul>
+      <form method="dialog" class="actions">
+        <button id="drive-picker-up" type="button">Back</button>
+        <button id="drive-picker-use-folder" type="button" hidden>Use this folder</button>
+        <button type="submit">Cancel</button>
+      </form>
+    </dialog>
+
+    <label>Preview<textarea id="preview" rows="16" readonly></textarea></label>
+    <div class="actions">
+      <button id="refresh-preview" type="button">Refresh preview</button>
+      <button id="save" class="primary" type="button" disabled>Save resume to Google Drive</button>
+      <button id="mark-applied" type="button" hidden>Mark job as Applied</button>
+      <button id="retry-history" type="button" hidden>Retry history logging</button>
+    </div>
+    <p id="result" role="status"></p>
+    <p><a id="drive-link" hidden target="_blank" rel="noopener">Open resume in Drive</a></p>
+  </section>
+</div>
+
+<script type="module" src="dist/selections.js"></script>
+</body>
+</html>
