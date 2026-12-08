@@ -102,5 +102,6 @@ export async function scrapeJobPage(): Promise<CapturedJob> {
     url: location.href,
     descriptionText,
     descriptionSource,
+    companyHints: [meta("og:site_name"), meta("application-name")],
   });
 }

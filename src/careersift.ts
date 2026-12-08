@@ -14,8 +14,10 @@ export type CareerSiftConfig = {
 const STORAGE_KEY = "careersift";
 
 const defaults = (): CareerSiftConfig => ({
-  apiBaseUrl: "http://127.0.0.1:8000/api/v1",
-  appBaseUrl: "http://127.0.0.1:8000",
+  // Docker Compose publishes CareerSift on localhost:8000 (IPv6/IPv4).
+  // Prefer localhost so Sign in hits the same app as the browser.
+  apiBaseUrl: "http://localhost:8000/api/v1",
+  appBaseUrl: "http://localhost:8000",
   token: null,
   user: null,
 });

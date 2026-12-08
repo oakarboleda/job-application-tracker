@@ -17,6 +17,7 @@
   </div>
   <div class="sys-title-row">
     <h1>Companion</h1>
+    <a id="profile-link" class="sys-profile-link" href="#" hidden>Profile</a>
   </div>
 </header>
 <div class="page-body">
@@ -25,12 +26,12 @@
     <p id="auth-status" role="status">Checking…</p>
     <div class="actions">
       <button id="sign-in" type="button">Sign in</button>
-      <button id="sign-out" type="button">Sign out</button>
+      <button id="sign-out" type="button" hidden>Sign out</button>
     </div>
     <details id="dev-connection">
       <summary>Connection settings</summary>
-      <label>API base<input id="api-base" type="url" placeholder="http://127.0.0.1:8000/api/v1"></label>
-      <label>App URL<input id="app-base" type="url" placeholder="http://127.0.0.1:8000"></label>
+      <label>API base<input id="api-base" type="url" placeholder="http://localhost:8000/api/v1"></label>
+      <label>App URL<input id="app-base" type="url" placeholder="http://localhost:8000"></label>
       <div class="actions">
         <button id="save-connection" type="button">Save endpoints</button>
       </div>
@@ -47,6 +48,21 @@
       <button id="import" type="button">Import local data</button>
     </div>
     <p id="message" role="status"></p>
+  </div>
+
+  <div id="company-needed" class="panel company-needed" hidden>
+    <p class="panel-label"><span>Company required</span><span>!</span></p>
+    <p class="company-needed-warn" id="company-needed-warn">
+      This page did not expose a company name. Type it below, or pick the element on the page that has the right text — capture will not run until company is set.
+    </p>
+    <label>Company
+      <input id="company-override" type="text" autocomplete="organization" placeholder="e.g. Acme Corp">
+    </label>
+    <div class="actions">
+      <button id="pick-company" type="button">Pick from page</button>
+      <button id="confirm-company" class="primary" type="button">Capture with company</button>
+      <button id="cancel-company" type="button">Cancel</button>
+    </div>
   </div>
 </div>
 <script type="module" src="dist/popup.js"></script>
