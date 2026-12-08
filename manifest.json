@@ -1,13 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "Job Application Tracker",
-  "version": "0.1.22",
-  "description": "Fill application contact fields and track jobs from your browser.",
+  "name": "CareerSift Companion",
+  "version": "0.2.0",
+  "description": "Capture jobs and autofill applications for CareerSift. Management lives in CareerSift.",
   "permissions": ["activeTab", "identity", "scripting", "storage", "tabs"],
-  "host_permissions": ["https://www.googleapis.com/*", "http://*/*", "https://*/*"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "http://*/*",
+    "https://*/*"
+  ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
   },
-  "action": { "default_popup": "popup.html" },
-  "options_page": "profile.html"
+  "action": { "default_popup": "popup.html" }
 }

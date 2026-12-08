@@ -607,48 +607,8 @@ export async function generateResumeDocument(options: {
 
     try {
       const replacements = buildReplacements(library, selection);
-      // #region agent log
-      fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-        body: JSON.stringify({
-          sessionId: "6eaaf0",
-          runId: "pre-fix",
-          hypothesisId: "H_BUILD_REPLACEMENTS",
-          location: "docs.ts:generateResumeDocument",
-          message: "replacements built; starting applyReplacements",
-          data: {
-            documentId,
-            templateDocId,
-            placeholderCount: replacements.size,
-            keys: Array.from(replacements.keys()),
-            expSanCount: replacements.get("{{EXP_SAN}}")?.length ?? 0,
-            skillsLanguages: (replacements.get("{{SKILLS_LANGUAGES}}")?.[0] ?? "").slice(0, 80),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       await applyReplacements(documentId, replacements);
     } catch (error) {
-      // #region agent log
-      fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-        body: JSON.stringify({
-          sessionId: "6eaaf0",
-          runId: "pre-fix",
-          hypothesisId: "H_INCOMPLETE",
-          location: "docs.ts:generateResumeDocument:catch",
-          message: "incomplete rename path",
-          data: {
-            documentId,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       try {
         await renameDriveFile(documentId, `INCOMPLETE — ${documentName}`);
       } catch {

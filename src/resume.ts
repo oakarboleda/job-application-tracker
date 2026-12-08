@@ -765,50 +765,6 @@ async function init(): Promise<void> {
           jobDescription: payload!.jobDescription,
           advertisedTitle: payload!.role,
         });
-        // #region agent log
-        {
-          const keywordStatusCounts: Record<string, number> = {};
-          for (const row of library.keywords) {
-            const key = (row.status || "(empty)").trim().toLowerCase() || "(empty)";
-            keywordStatusCounts[key] = (keywordStatusCounts[key] ?? 0) + 1;
-          }
-          const skillVerifiedCounts: Record<string, number> = {};
-          for (const row of library.skills) {
-            const key = (row.verified || "(empty)").trim().toLowerCase() || "(empty)";
-            skillVerifiedCounts[key] = (skillVerifiedCounts[key] ?? 0) + 1;
-          }
-          fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-            body: JSON.stringify({
-              sessionId: "6eaaf0",
-              runId: "pre-fix",
-              hypothesisId: "H6_H7_H9",
-              location: "resume.ts:load-library",
-              message: "match + sheet approval distributions",
-              data: {
-                approvedSkills: match.approvedSkills.length,
-                selectedSkillIds: match.selectedSkillIds,
-                jdKeywordCount: match.jdKeywords.length,
-                jdKeywordsSample: match.jdKeywords.slice(0, 12),
-                matchedApprovedKeywordCount: match.matchedApprovedKeywords.length,
-                matchedApprovedKeywordsSample: match.matchedApprovedKeywords.slice(0, 12),
-                keywordCandidateCount: match.keywordCandidates.length,
-                selectedKeywordIds: match.selectedKeywordIds,
-                evidencedKeywordCount: match.keywordCandidates.filter((row) => row.hasEvidence).length,
-                keywordStatusCounts,
-                skillVerifiedCounts,
-                keywordPrimarySample: library.keywords.slice(0, 15).map((row) => row.primaryKeyword),
-                requiredPreview: requiredInput.value.slice(0, 240),
-                requiredLen: requiredInput.value.length,
-                preferredLen: preferredInput.value.length,
-                jobDescriptionLen: payload?.jobDescription?.length ?? 0,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-        }
-        // #endregion
         renderMatch();
         const approvedTitles = match.approvedTitles.length;
         const approvedSummaries = match.approvedSummaries.length;
@@ -943,36 +899,6 @@ async function init(): Promise<void> {
           resumeSettings.defaultOutputFolderId,
           resumeSettings.sourceFolderId,
         );
-        // #region agent log
-        {
-          fetch("http://127.0.0.1:7825/ingest/a4c905f4-4001-430c-92e1-41bf3003d7cc", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6eaaf0" },
-            body: JSON.stringify({
-              sessionId: "6eaaf0",
-              runId: "pre-fix",
-              hypothesisId: "H2_H3_H8",
-              location: "resume.ts:save",
-              message: "selection skills/keywords before generate",
-              data: {
-                skillIds: selection.skillIds,
-                skillCount: selection.skillIds.length,
-                selectedSkillIds: Array.from(selectedSkillIds),
-                keywordsText: selection.keywordsText,
-                keywordsEmpty: !selection.keywordsText,
-                templateDocId: resumeSettings.templateDocId,
-                librarySkillCount: library.skills.length,
-                matchSelectedSkillIds: match?.selectedSkillIds ?? [],
-                matchedApprovedKeywordCount: match?.matchedApprovedKeywords?.length ?? 0,
-                selectedKeywordIds: Array.from(selectedKeywordIds),
-                keywordsTextLen: selection.keywordsText.length,
-                jdKeywordCount: match?.jdKeywords?.length ?? 0,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-        }
-        // #endregion
         const revalidation = validateSelection(library, {
           titleId: titleSelect.value || undefined,
           summaryId: summarySelect.value || undefined,
