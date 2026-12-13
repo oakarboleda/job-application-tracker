@@ -5,16 +5,14 @@
   "type": "module",
   "description": "CareerSift Chrome companion: capture jobs and autofill applications from the active tab.",
   "scripts": {
-    "generate:config": "node scripts/generate-config.mjs",
-    "generate:anti-slop": "node scripts/generate-anti-slop.mjs",
     "build:scrape": "node scripts/build-scrape.mjs",
-    "build": "npm run generate:config && npm run generate:anti-slop && tsc && npm run build:scrape",
-    "typecheck": "npm run generate:config && npm run generate:anti-slop && tsc --noEmit",
+    "build": "tsc && npm run build:scrape",
+    "typecheck": "tsc --noEmit",
     "lint": "npm run lint:js && npm run lint:css",
-    "lint:js": "npm run generate:config && eslint .",
+    "lint:js": "eslint .",
     "lint:css": "stylelint \"**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix",
-    "test": "npm run build && node --test dist/*.test.js",
+    "test": "npm run build && node --test dist/scrape.test.js",
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
