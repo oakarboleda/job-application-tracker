@@ -5,14 +5,14 @@ Chrome companion for [CareerSift](https://github.com/oakarboleda/job_tools). Car
 ## Auth model
 
 - **Sign in** opens CareerSift (`/extension/connect`). You log into your **Laravel user**, then authorize the extension.
-- The extension stores a **Sanctum personal access token** for that Laravel user only.
+- The extension keeps the **Sanctum personal access token** in private Chrome session storage. Restarting Chrome or upgrading from a version that saved tokens locally requires a fresh sign-in. Switching server addresses clears the session.
 - **Google Drive / Docs / Sheets OAuth** is connected in CareerSift résumé settings and stays on the server for that same Laravel user. The companion never receives Google tokens and does not use Google for Sign in.
 
 ## Install
 
 1. Run CareerSift locally (`web/` → `php artisan serve`).
 2. In this folder: `npm run build`, then load unpacked in `chrome://extensions`.
-3. Open the extension popup and click **Sign in** (optionally set API/App URLs under Connection settings).
+3. Open the extension popup and click **Sign in**. For a hosted deployment, set same-origin HTTPS API/App URLs and approve access to that host. Job capture and autofill use temporary access to the active tab.
 4. Complete CareerSift login if prompted, then **Authorize** as your Laravel user.
 5. Optionally click **Import local data** once to move existing Chrome storage into CareerSift.
 
@@ -23,7 +23,7 @@ Chrome companion for [CareerSift](https://github.com/oakarboleda/job_tools). Car
 - **Fill this application** — fetch the minimum autofill profile from CareerSift and fill empty contact fields. Never submits the employer form.
 - **Prepare résumé** — opens the matching CareerSift résumé prep page (uses CareerSift’s Google connection).
 - **Open CareerSift** — opens the tracker.
-- **Import local data** — preview + commit existing `jobs` / `applicant` / `resumeLibrary` from Chrome storage. Retries are safe via local IDs. Local data is kept.
+- **Import local data** — confirm which account owns previously unassigned Chrome data, then preview and commit it. The extension retains the import data for that account and server. Switching accounts invalidates any unfinished preview.
 
 ## Development
 

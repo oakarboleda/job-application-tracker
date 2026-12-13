@@ -1,36 +1,62 @@
 import type { CapturedJob } from "./types.js";
 
-export const CAPTURE_DRAFT_KEY = "captureDraft";
+import {
+  assertCurrentSession, CAPTURE_DRAFT_KEY, requireCareerSiftSession, withAccountStorage, type CareerSiftSession,
+} from "./careersift.js";
 
 export type CaptureDraft = {
   captured: CapturedJob;
   companyOverride: string;
   /** needs_company: waiting on user; picking: page picker active; ready: company filled */
   status: "needs_company" | "picking" | "ready";
+  picker?: { id: string; tabId: number };
 };
 
-export async function loadCaptureDraft(): Promise<CaptureDraft | null> {
+type StoredDraft = { sessionId: string; draft: CaptureDraft };
+
+async function readDraft(session: CareerSiftSession): Promise<CaptureDraft | null> {
   const stored = await chrome.storage.session.get(CAPTURE_DRAFT_KEY);
-  const value = stored[CAPTURE_DRAFT_KEY];
-  if (!value || typeof value !== "object") return null;
-  const draft = value as Partial<CaptureDraft>;
-  if (!draft.captured || typeof draft.captured !== "object") return null;
-  return {
-    captured: draft.captured as CapturedJob,
-    companyOverride: typeof draft.companyOverride === "string" ? draft.companyOverride : "",
-    status:
-      draft.status === "picking" || draft.status === "ready" || draft.status === "needs_company"
-        ? draft.status
-        : "needs_company",
-  };
+  const record = stored[CAPTURE_DRAFT_KEY] as StoredDraft | undefined;
+  return record?.sessionId === session.sessionId ? record.draft : null;
 }
 
-export async function saveCaptureDraft(draft: CaptureDraft): Promise<void> {
-  await chrome.storage.session.set({ [CAPTURE_DRAFT_KEY]: draft });
+export async function loadCaptureDraft(session: CareerSiftSession): Promise<CaptureDraft | null> {
+  return withAccountStorage(async () => {
+    await assertCurrentSession(session);
+    return readDraft(session);
+  });
 }
 
-export async function clearCaptureDraft(): Promise<void> {
-  await chrome.storage.session.remove(CAPTURE_DRAFT_KEY);
+export async function saveCaptureDraft(session: CareerSiftSession, draft: CaptureDraft): Promise<void> {
+  await withAccountStorage(async () => {
+    await assertCurrentSession(session);
+    await chrome.storage.session.set({ [CAPTURE_DRAFT_KEY]: { sessionId: session.sessionId, draft } });
+  });
+}
+
+export async function clearCaptureDraft(session: CareerSiftSession): Promise<void> {
+  await withAccountStorage(async () => {
+    await assertCurrentSession(session);
+    await chrome.storage.session.remove(CAPTURE_DRAFT_KEY);
+  });
+}
+
+export async function applyCompanyPick(id: string, tabId: number, company: string | null): Promise<boolean> {
+  const session = await requireCareerSiftSession();
+  return withAccountStorage(async () => {
+    await assertCurrentSession(session);
+    const draft = await readDraft(session);
+    if (!draft || draft.status !== "picking" || draft.picker?.id !== id || draft.picker.tabId !== tabId) return false;
+
+    const { captured } = draft;
+    await chrome.storage.session.set({
+      [CAPTURE_DRAFT_KEY]: {
+        sessionId: session.sessionId,
+        draft: { captured, companyOverride: company ?? "", status: company ? "ready" : "needs_company" },
+      },
+    });
+    return true;
+  });
 }
 
 export function companyMissing(captured: CapturedJob): boolean {

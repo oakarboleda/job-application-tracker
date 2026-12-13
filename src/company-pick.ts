@@ -2,13 +2,12 @@
  * Injected into the job tab. Must stay self-contained (no imports) so
  * chrome.scripting.executeScript can serialize it.
  *
- * Writes the chosen text into chrome.storage.session.captureDraft.companyOverride.
+ * Sends the selected company to the trusted extension worker.
  */
-export function startCompanyPicker(): void {
+export function startCompanyPicker(pickerId: string): void {
   const STYLE_ID = "cs-company-picker-style";
   const BANNER_ID = "cs-company-picker-banner";
   const HIGHLIGHT_ID = "cs-company-picker-highlight";
-  const DRAFT_KEY = "captureDraft";
 
   const existing = document.getElementById(BANNER_ID);
   if (existing) existing.remove();
@@ -102,24 +101,9 @@ export function startCompanyPicker(): void {
   const finish = async (company: string | null): Promise<void> => {
     teardown();
     try {
-      const stored = await chrome.storage.session.get(DRAFT_KEY);
-      const draft = stored[DRAFT_KEY];
-      if (!draft || typeof draft !== "object") return;
-      const next = {
-        ...(draft as Record<string, unknown>),
-        companyOverride: company ?? "",
-        status: company ? "ready" : "needs_company",
-      };
-      await chrome.storage.session.set({ [DRAFT_KEY]: next });
-      if (company) {
-        await chrome.action.setBadgeText({ text: "Co" });
-        await chrome.action.setBadgeBackgroundColor({ color: "#ff973f" });
-        await chrome.action.setTitle({
-          title: `Company set: ${company}. Open CareerSift Companion to finish capture.`,
-        });
-      }
+      await chrome.runtime.sendMessage({ type: "careersift:company-picked", pickerId, company });
     } catch {
-      // Storage/action may fail on restricted pages; ignore.
+      // The extension may have been reloaded or the session may have changed.
     }
   };
 

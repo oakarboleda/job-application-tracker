@@ -12,7 +12,7 @@
     "lint:js": "eslint .",
     "lint:css": "stylelint \"**/*.css\"",
     "lint:fix": "eslint . --fix && stylelint \"**/*.css\" --fix",
-    "test": "npm run build && node --test dist/scrape.test.js",
+    "test": "npm run build && node --test dist/*.test.js",
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
