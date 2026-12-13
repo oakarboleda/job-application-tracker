@@ -11,12 +11,16 @@ import { scrapeActiveJobPage } from "./scrape-active.js";
 import type { ApplicantProfile, CapturedJob } from "./types.js";
 import {
   careersiftFetch,
-  fetchCareerSiftUser,
+  assertCurrentSession,
   loadCareerSiftConfig,
   revokeCareerSiftSession,
-  saveCareerSiftConfig,
+  requireCareerSiftSession,
+  saveCareerSiftEndpoints,
   signInWithCareerSift,
+  type CareerSiftSession,
 } from "./careersift.js";
+
+import { claimLegacyImport, commitLocalImport, hasUnassignedImport, loadLocalImport, previewLocalImport } from "./local-import.js";
 
 function requireElement<T extends HTMLElement>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -24,8 +28,8 @@ function requireElement<T extends HTMLElement>(selector: string): T {
   return element;
 }
 
-function bind(selector: string, event: string, handler: (event: Event) => void): void {
-  requireElement(selector).addEventListener(event, handler);
+function bind(selector: string, event: string, handler: (event: Event) => void | Promise<void>): void {
+  requireElement(selector).addEventListener(event, (event) => { void handler(event); });
 }
 
 const message = requireElement<HTMLParagraphElement>("#message");
@@ -56,27 +60,15 @@ async function refreshAuthStatus(): Promise<void> {
     return;
   }
 
-  try {
-    const user = config.user ?? (await fetchCareerSiftUser());
-    if (!config.user) {
-      await saveCareerSiftConfig({ ...config, user });
-    }
+  if (config.user) {
     setSignedInUi(true);
-    profileLink.href = `${config.appBaseUrl.replace(/\/$/, "")}/profile`;
-    authStatus.textContent = `Signed in as ${user.email} (CareerSift user #${user.id}).`;
-  } catch {
-    setSignedInUi(false);
-    authStatus.textContent = "Saved token is invalid. Sign in again.";
+    profileLink.href = `${config.appBaseUrl}/profile`;
+    authStatus.textContent = `Signed in as ${config.user.email} (CareerSift user #${config.user.id}).`;
   }
 }
 
 async function saveEndpoints(): Promise<void> {
-  const config = await loadCareerSiftConfig();
-  await saveCareerSiftConfig({
-    ...config,
-    apiBaseUrl: apiBaseInput.value.trim() || config.apiBaseUrl,
-    appBaseUrl: appBaseInput.value.trim() || config.appBaseUrl,
-  });
+  await saveCareerSiftEndpoints(appBaseInput.value, apiBaseInput.value);
   await refreshAuthStatus();
   message.textContent = "CareerSift endpoints saved.";
 }
@@ -105,7 +97,7 @@ async function clearCaptureBadge(): Promise<void> {
   }
 }
 
-async function submitCapturedJob(captured: CapturedJob): Promise<void> {
+async function submitCapturedJob(session: CareerSiftSession, captured: CapturedJob): Promise<void> {
   const company = captured.company.trim();
   if (!company) {
     throw new Error("Company is required before capture can run.");
@@ -129,9 +121,9 @@ async function submitCapturedJob(captured: CapturedJob): Promise<void> {
       jobDescription: captured.jobDescription,
       status: "saved",
     }),
-  });
+  }, session);
 
-  await clearCaptureDraft();
+  await clearCaptureDraft(session);
   await clearCaptureBadge();
   hideCompanyNeeded();
 
@@ -144,6 +136,7 @@ async function submitCapturedJob(captured: CapturedJob): Promise<void> {
 }
 
 async function captureJob(): Promise<void> {
+  const session = await requireCareerSiftSession();
   message.textContent = "Capturing active tab…";
   hideCompanyNeeded();
   const captured: CapturedJob = await scrapeActiveJobPage();
@@ -154,17 +147,19 @@ async function captureJob(): Promise<void> {
       companyOverride: "",
       status: "needs_company",
     };
-    await saveCaptureDraft(draft);
+    await saveCaptureDraft(session, draft);
     showCompanyNeeded(draft);
     message.textContent = "Company missing — enter it or pick it from the page.";
     return;
   }
 
-  await submitCapturedJob(captured);
+  await submitCapturedJob(session, captured);
 }
 
 async function resumeCaptureDraft(): Promise<void> {
-  const draft = await loadCaptureDraft();
+  const session = await requireCareerSiftSession().catch(() => null);
+  if (!session) return;
+  const draft = await loadCaptureDraft(session);
   if (!draft) return;
 
   if (draft.status === "picking") {
@@ -190,7 +185,8 @@ async function resumeCaptureDraft(): Promise<void> {
 }
 
 async function confirmCompanyAndCapture(): Promise<void> {
-  const draft = await loadCaptureDraft();
+  const session = await requireCareerSiftSession();
+  const draft = await loadCaptureDraft(session);
   if (!draft) {
     message.textContent = "No pending capture. Click Capture this job again.";
     hideCompanyNeeded();
@@ -205,11 +201,12 @@ async function confirmCompanyAndCapture(): Promise<void> {
   }
 
   message.textContent = "Capturing with company…";
-  await submitCapturedJob({ ...draft.captured, company });
+  await submitCapturedJob(session, { ...draft.captured, company });
 }
 
 async function pickCompanyFromPage(): Promise<void> {
-  const draft = await loadCaptureDraft();
+  const session = await requireCareerSiftSession();
+  const draft = await loadCaptureDraft(session);
   if (!draft) {
     message.textContent = "No pending capture. Click Capture this job again.";
     return;
@@ -220,10 +217,12 @@ async function pickCompanyFromPage(): Promise<void> {
     throw new Error("Open the job posting tab, then try Pick from page.");
   }
 
-  await saveCaptureDraft({ ...draft, status: "picking", companyOverride: companyOverride.value.trim() });
+  const picker = { id: crypto.randomUUID(), tabId: tab.id };
+  await saveCaptureDraft(session, { ...draft, picker, status: "picking", companyOverride: companyOverride.value.trim() });
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: startCompanyPicker,
+    args: [picker.id],
   });
 
   message.textContent = "Click the company name on the page, then reopen the extension.";
@@ -231,18 +230,21 @@ async function pickCompanyFromPage(): Promise<void> {
 }
 
 async function cancelCompanyNeeded(): Promise<void> {
-  await clearCaptureDraft();
+  const session = await requireCareerSiftSession();
+  await clearCaptureDraft(session);
   await clearCaptureBadge();
   hideCompanyNeeded();
   message.textContent = "Capture cancelled.";
 }
 
 async function fillActiveApplication(): Promise<void> {
+  const session = await requireCareerSiftSession();
   message.textContent = "Fetching profile…";
-  const payload = await careersiftFetch<{ profile: ApplicantProfile }>("/profile/autofill");
+  const payload = await careersiftFetch<{ profile: ApplicantProfile }>("/profile/autofill", {}, session);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) throw new Error("No active tab.");
 
+  await assertCurrentSession(session);
   const injection = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: fillApplication,
@@ -257,7 +259,7 @@ async function fillActiveApplication(): Promise<void> {
 }
 
 async function prepareResume(): Promise<void> {
-  const config = await loadCareerSiftConfig();
+  const config = await requireCareerSiftSession();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab?.url;
   if (!url || !/^https?:/i.test(url)) {
@@ -274,7 +276,7 @@ async function prepareResume(): Promise<void> {
       role: tab.title ?? "Role",
       status: "saved",
     }),
-  });
+  }, config);
 
   const prepUrl =
     capture.application?.resume_prep_url ?? `${config.appBaseUrl.replace(/\/$/, "")}/tracker`;
@@ -287,38 +289,31 @@ async function openCareerSift(): Promise<void> {
 }
 
 async function importLocalData(): Promise<void> {
-  message.textContent = "Preparing import preview…";
-  const stored = await chrome.storage.local.get(["jobs", "applicant", "resumeLibrary"]);
-  const preview = await careersiftFetch<{
-    summary: Record<string, number>;
-    items: unknown[];
-  }>("/import/preview", {
-    method: "POST",
-    body: JSON.stringify({
-      jobs: stored.jobs ?? [],
-      applicant: stored.applicant ?? undefined,
-      resumeLibrary: stored.resumeLibrary ?? undefined,
-    }),
-  });
+  const session = await requireCareerSiftSession();
+  let data = await loadLocalImport(session);
+  if (!data && await hasUnassignedImport(session)) {
+    if (!window.confirm(`These older local records have no account assigned. Only continue if they belong to ${session.user.email}. Assign them to this account?`)) {
+      message.textContent = "Import cancelled.";
+      return;
+    }
+    data = await claimLegacyImport(session);
+  }
+  if (!data) {
+    message.textContent = "No local import data for this CareerSift account.";
+    return;
+  }
 
-  const summary = preview.summary;
+  message.textContent = "Preparing import preview…";
+  const { summary } = await previewLocalImport(session, data);
   const confirmed = window.confirm(
-    `Import preview\ncreate=${summary.create ?? 0}, link=${summary.link ?? 0}, update=${summary.update ?? 0}, needs_review=${summary.needs_review ?? 0}, skip=${summary.skip ?? 0}\n\nCommit import? Local Chrome data will be kept.`,
+    `Import preview for ${session.user.email}\ncreate=${summary.create ?? 0}, link=${summary.link ?? 0}, update=${summary.update ?? 0}, needs_review=${summary.needs_review ?? 0}, skip=${summary.skip ?? 0}\n\nCommit import? Local Chrome data will be kept.`,
   );
   if (!confirmed) {
     message.textContent = "Import cancelled.";
     return;
   }
 
-  const result = await careersiftFetch<{ summary: Record<string, number> }>("/import", {
-    method: "POST",
-    body: JSON.stringify({
-      jobs: stored.jobs ?? [],
-      applicant: stored.applicant ?? undefined,
-      resumeLibrary: stored.resumeLibrary ?? undefined,
-    }),
-  });
-
+  const result = await commitLocalImport(session, data);
   message.textContent = `Import complete: create=${result.summary.create ?? 0}, update=${result.summary.update ?? 0}, link=${result.summary.link ?? 0}, needs_review=${result.summary.needs_review ?? 0}.`;
 }
 
@@ -326,6 +321,8 @@ bind("#sign-in", "click", async () => {
   try {
     await saveEndpoints();
     const user = await signInWithCareerSift();
+    hideCompanyNeeded();
+    await clearCaptureBadge();
     await refreshAuthStatus();
     message.textContent = `Signed in as ${user.email}.`;
   } catch (error) {
@@ -336,6 +333,8 @@ bind("#sign-in", "click", async () => {
 bind("#sign-out", "click", async () => {
   try {
     await revokeCareerSiftSession();
+    hideCompanyNeeded();
+    await clearCaptureBadge();
     await refreshAuthStatus();
     message.textContent = "Signed out.";
   } catch (error) {
@@ -354,7 +353,9 @@ bind("#profile-link", "click", async (event) => {
 });
 
 bind("#save-connection", "click", () => {
-  void saveEndpoints();
+  void saveEndpoints().catch((error) => {
+    message.textContent = error instanceof Error ? error.message : "Could not save endpoints.";
+  });
 });
 
 bind("#capture", "click", async () => {
@@ -426,5 +427,6 @@ bind("#import", "click", async () => {
   }
 });
 
-void refreshAuthStatus();
-void resumeCaptureDraft();
+void refreshAuthStatus().then(resumeCaptureDraft).catch((error) => {
+  message.textContent = error instanceof Error ? error.message : "Could not load the CareerSift connection.";
+});

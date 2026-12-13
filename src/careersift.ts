@@ -1,132 +1,227 @@
-export type CareerSiftUser = {
-  id: number;
-  name: string;
-  email: string;
+export type CareerSiftUser = { id: number; name: string; email: string };
+
+type Endpoints = { apiBaseUrl: string; appBaseUrl: string };
+
+export type CareerSiftSession = Endpoints & {
+  sessionId: string;
+  token: string;
+  user: CareerSiftUser;
 };
 
-export type CareerSiftConfig = {
-  apiBaseUrl: string;
-  appBaseUrl: string;
-  token: string | null;
-  user: CareerSiftUser | null;
-};
+type Connection = Endpoints & { token: string | null; user: CareerSiftUser | null };
 
-const STORAGE_KEY = "careersift";
+const CONNECTION_KEY = "careersift:connection";
+const SESSION_KEY = "careersift:session";
+const SIGN_IN_KEY = "careersift:sign-in";
+const LEGACY_KEY = "careersift";
+export const CAPTURE_DRAFT_KEY = "captureDraft";
 
-const defaults = (): CareerSiftConfig => ({
-  // Docker Compose publishes CareerSift on localhost:8000 (IPv6/IPv4).
-  // Prefer localhost so Sign in hits the same app as the browser.
+const defaults: Endpoints = {
   apiBaseUrl: "http://localhost:8000/api/v1",
   appBaseUrl: "http://localhost:8000",
-  token: null,
-  user: null,
-});
+};
 
-export async function loadCareerSiftConfig(): Promise<CareerSiftConfig> {
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  const value = stored[STORAGE_KEY];
-  if (!value || typeof value !== "object") {
-    return defaults();
+function isLoopback(url: URL): boolean {
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+}
+
+function parseEndpoint(value: string): URL {
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash ||
+      (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url)))) {
+    throw new Error("Use an HTTPS CareerSift address, or HTTP on localhost.");
   }
-  const record = value as Partial<CareerSiftConfig>;
-  const user =
-    record.user &&
-    typeof record.user === "object" &&
-    typeof (record.user as CareerSiftUser).id === "number" &&
-    typeof (record.user as CareerSiftUser).email === "string"
-      ? (record.user as CareerSiftUser)
-      : null;
+  return url;
+}
+
+function endpoints(appBaseUrl: string, apiBaseUrl: string): Endpoints {
+  const app = parseEndpoint(appBaseUrl);
+  const api = parseEndpoint(apiBaseUrl);
+  if (app.origin !== api.origin) {
+    throw new Error("The CareerSift app and API must use the same origin.");
+  }
 
   return {
-    apiBaseUrl: typeof record.apiBaseUrl === "string" ? record.apiBaseUrl : defaults().apiBaseUrl,
-    appBaseUrl: typeof record.appBaseUrl === "string" ? record.appBaseUrl : defaults().appBaseUrl,
-    token: typeof record.token === "string" ? record.token : null,
-    user,
+    appBaseUrl: app.href.replace(/\/+$/, ""),
+    apiBaseUrl: api.href.replace(/\/+$/, ""),
   };
 }
 
-export async function saveCareerSiftConfig(config: CareerSiftConfig): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEY]: config });
+function sameEndpoints(left: Endpoints, right: Endpoints): boolean {
+  return left.appBaseUrl === right.appBaseUrl && left.apiBaseUrl === right.apiBaseUrl;
 }
 
-export async function clearCareerSiftSessionLocal(): Promise<void> {
-  const config = await loadCareerSiftConfig();
-  await saveCareerSiftConfig({ ...config, token: null, user: null });
+export async function withAccountStorage<T>(callback: () => Promise<T>): Promise<T> {
+  return await navigator.locks.request("careersift-account-storage", callback);
 }
 
-export async function careersiftFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const config = await loadCareerSiftConfig();
-  if (!config.token) {
-    throw new Error("Sign in to CareerSift first.");
+async function readEndpoints(): Promise<Endpoints> {
+  const stored: Record<string, unknown> = await chrome.storage.local.get([CONNECTION_KEY, LEGACY_KEY]);
+  const legacy = stored[LEGACY_KEY];
+  const value = stored[CONNECTION_KEY] ?? legacy;
+  let connection = defaults;
+  try {
+    if (value && typeof value === "object" && "appBaseUrl" in value && "apiBaseUrl" in value
+        && typeof value.appBaseUrl === "string" && typeof value.apiBaseUrl === "string") {
+      connection = endpoints(value.appBaseUrl, value.apiBaseUrl);
+    }
+  } catch {
+    // Previous versions allowed invalid or cross-origin endpoint combinations.
   }
 
-  const headers = new Headers(init.headers ?? {});
-  headers.set("Accept", "application/json");
-  headers.set("Authorization", `Bearer ${config.token}`);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  if (legacy !== undefined) {
+    await chrome.storage.local.set({ [CONNECTION_KEY]: connection });
+    await chrome.storage.local.remove(LEGACY_KEY);
   }
+  return connection;
+}
 
-  const response = await fetch(`${config.apiBaseUrl.replace(/\/$/, "")}${path}`, {
-    ...init,
-    headers,
+async function readSession(): Promise<CareerSiftSession | null> {
+  const stored = await chrome.storage.session.get(SESSION_KEY);
+  return (stored[SESSION_KEY] as CareerSiftSession | undefined) ?? null;
+}
+
+async function clearSession(): Promise<void> {
+  await chrome.storage.session.remove([SESSION_KEY, SIGN_IN_KEY, CAPTURE_DRAFT_KEY]);
+}
+
+export async function loadCareerSiftConfig(): Promise<Connection> {
+  return withAccountStorage(async () => {
+    await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    const connection = await readEndpoints();
+    const session = await readSession();
+    if (session && !sameEndpoints(connection, session)) await clearSession();
+    return session && sameEndpoints(connection, session) ? session : { ...connection, token: null, user: null };
   });
+}
 
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" && payload && "message" in payload
-        ? String((payload as { message: unknown }).message)
-        : `CareerSift request failed (${response.status})`;
-    throw new Error(message);
+// Call from the popup's click handler so Chrome can request optional host access.
+export async function saveCareerSiftEndpoints(appBaseUrl: string, apiBaseUrl: string): Promise<void> {
+  const connection = endpoints(appBaseUrl.trim() || defaults.appBaseUrl, apiBaseUrl.trim() || defaults.apiBaseUrl);
+  const app = new URL(connection.appBaseUrl);
+  if (!(app.protocol === "http:" && isLoopback(app))
+      && !await chrome.permissions.request({ origins: [`https://${app.hostname}/*`] })) {
+    throw new Error("CareerSift needs permission to connect to that HTTPS host.");
   }
 
+  await withAccountStorage(async () => {
+    const previous = await readEndpoints();
+    if (sameEndpoints(previous, connection)) return;
+    await clearSession();
+    await chrome.storage.local.set({ [CONNECTION_KEY]: connection });
+
+    const previousApp = new URL(previous.appBaseUrl);
+    if (previousApp.protocol === "https:" && previousApp.hostname !== app.hostname) {
+      await chrome.permissions.remove({ origins: [`https://${previousApp.hostname}/*`] }).catch(() => false);
+    }
+  });
+}
+
+export async function requireCareerSiftSession(): Promise<CareerSiftSession> {
+  return withAccountStorage(async () => {
+    const session = await readSession();
+    if (!session || !sameEndpoints(await readEndpoints(), session)) {
+      throw new Error("Sign in to CareerSift first.");
+    }
+    return session;
+  });
+}
+
+// Also used inside the storage lock, so do not acquire the lock again here.
+export async function assertCurrentSession(session: CareerSiftSession): Promise<void> {
+  const current = await readSession();
+  if (current?.sessionId !== session.sessionId || !sameEndpoints(await readEndpoints(), session)) {
+    throw new Error("The CareerSift account changed. Start this action again.");
+  }
+}
+
+async function fetchForConnection<T>(connection: Endpoints, token: string, path: string, init: RequestInit = {}): Promise<T> {
+  const api = parseEndpoint(connection.apiBaseUrl);
+  const url = new URL(`${connection.apiBaseUrl}${path}`);
+  if (url.origin !== api.origin || !url.pathname.startsWith(`${api.pathname.replace(/\/$/, "")}/`)) {
+    throw new Error("Invalid CareerSift API path.");
+  }
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+
+  const response = await fetch(url, { ...init, headers, credentials: "omit", redirect: "error", cache: "no-store" });
+  const payload: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof payload === "object" && payload && "message" in payload
+        ? (typeof payload.message === "string" ? payload.message : `CareerSift request failed (${response.status})`)
+        : `CareerSift request failed (${response.status})`,
+    );
+  }
   return payload as T;
 }
 
-export async function fetchCareerSiftUser(): Promise<CareerSiftUser> {
-  const payload = await careersiftFetch<{ user: CareerSiftUser }>("/me");
-  return payload.user;
+export async function careersiftFetch<T>(path: string, init?: RequestInit, active?: CareerSiftSession): Promise<T> {
+  const session = active ?? await requireCareerSiftSession();
+  await assertCurrentSession(session);
+  const result = await fetchForConnection<T>(session, session.token, path, init);
+  await assertCurrentSession(session);
+  return result;
 }
 
-/**
- * Sign in as a CareerSift Laravel user. Opens CareerSift login/authorize in a web auth flow
- * and stores the Sanctum PAT issued for that user. Google OAuth is never used here.
- */
 export async function signInWithCareerSift(): Promise<CareerSiftUser> {
-  const config = await loadCareerSiftConfig();
-  const redirectUri = chrome.identity.getRedirectURL();
-  const connectUrl = new URL(`${config.appBaseUrl.replace(/\/$/, "")}/extension/connect`);
-  connectUrl.searchParams.set("redirect_uri", redirectUri);
-
-  const responseUrl = await chrome.identity.launchWebAuthFlow({
-    url: connectUrl.toString(),
-    interactive: true,
+  const attempt = crypto.randomUUID();
+  const connection = await withAccountStorage(async () => {
+    const current = await readEndpoints();
+    await clearSession();
+    await chrome.storage.session.set({ [SIGN_IN_KEY]: attempt });
+    return current;
   });
+  try {
+    const redirectUri = chrome.identity.getRedirectURL();
+    const connectUrl = new URL(`${connection.appBaseUrl}/extension/connect`);
+    connectUrl.searchParams.set("redirect_uri", redirectUri);
 
-  if (!responseUrl) {
-    throw new Error("CareerSift sign-in was cancelled.");
+    const result = await chrome.identity.launchWebAuthFlow({ url: connectUrl.href, interactive: true });
+    if (!result) throw new Error("CareerSift sign-in was cancelled.");
+
+    const callback = new URL(result);
+    const expected = new URL(redirectUri);
+    if (callback.origin !== expected.origin || callback.pathname !== expected.pathname || callback.search) {
+      throw new Error("CareerSift returned an unexpected sign-in callback.");
+    }
+    const params = new URLSearchParams(callback.hash.slice(1));
+    const token = params.get("access_token");
+    if (!token) throw new Error("CareerSift did not return an access token.");
+
+    const { user } = await fetchForConnection<{ user: CareerSiftUser }>(connection, token, "/me");
+    if (!user || !Number.isSafeInteger(user.id) || String(user.id) !== params.get("user_id")) {
+      throw new Error("CareerSift could not verify the signed-in account.");
+    }
+
+    await withAccountStorage(async () => {
+      const stored = await chrome.storage.session.get(SIGN_IN_KEY);
+      if (stored[SIGN_IN_KEY] !== attempt || !sameEndpoints(await readEndpoints(), connection)) {
+        throw new Error("The CareerSift connection changed during sign-in. Try again.");
+      }
+      await chrome.storage.session.set({ [SESSION_KEY]: { ...connection, token, user, sessionId: attempt } });
+    });
+    return user;
+  } finally {
+    await withAccountStorage(async () => {
+      const stored = await chrome.storage.session.get(SIGN_IN_KEY);
+      if (stored[SIGN_IN_KEY] === attempt) await chrome.storage.session.remove(SIGN_IN_KEY);
+    });
   }
-
-  const parsed = new URL(responseUrl);
-  const hash = parsed.hash.replace(/^#/, "");
-  const params = new URLSearchParams(hash || parsed.search.replace(/^\?/, ""));
-  const token = params.get("access_token");
-  if (!token) {
-    throw new Error("CareerSift did not return an access token for this Laravel user.");
-  }
-
-  await saveCareerSiftConfig({ ...config, token, user: null });
-  const user = await fetchCareerSiftUser();
-  await saveCareerSiftConfig({ ...config, token, user });
-  return user;
 }
 
 export async function revokeCareerSiftSession(): Promise<void> {
-  try {
-    await careersiftFetch("/auth/token", { method: "DELETE" });
-  } catch {
-    // Still clear local token if the server revoke fails.
+  const session = await withAccountStorage(async () => {
+    const current = await readSession();
+    await clearSession();
+    return current;
+  });
+  if (session) {
+    await fetchForConnection(session, session.token, "/auth/token", { method: "DELETE" }).catch(() => {
+      // Local sign-out succeeds when the server is unavailable.
+    });
   }
-  await clearCareerSiftSessionLocal();
 }
