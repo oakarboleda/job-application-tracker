@@ -34,4 +34,4 @@ npm run lint
 npm test
 ```
 
-A local `.env` with `GOOGLE_OAUTH_CLIENT_ID` is no longer required for companion builds. Connect Google inside CareerSift after signing in as your Laravel user.
+Connect Google inside CareerSift after signing in as your Laravel user.
