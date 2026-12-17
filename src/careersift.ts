@@ -29,7 +29,7 @@ function parseEndpoint(value: string): URL {
   const url = new URL(value);
   if (url.username || url.password || url.search || url.hash ||
       (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url)))) {
-    throw new Error("Use an HTTPS CareerSift address, or HTTP on localhost.");
+    throw new Error("Use an HTTPS Job Tool address, or HTTP on localhost.");
   }
   return url;
 }
@@ -38,7 +38,7 @@ function endpoints(appBaseUrl: string, apiBaseUrl: string): Endpoints {
   const app = parseEndpoint(appBaseUrl);
   const api = parseEndpoint(apiBaseUrl);
   if (app.origin !== api.origin) {
-    throw new Error("The CareerSift app and API must use the same origin.");
+    throw new Error("The Job Tool app and API must use the same origin.");
   }
 
   return {
@@ -102,7 +102,7 @@ export async function saveCareerSiftEndpoints(appBaseUrl: string, apiBaseUrl: st
   const app = new URL(connection.appBaseUrl);
   if (!(app.protocol === "http:" && isLoopback(app))
       && !await chrome.permissions.request({ origins: [`https://${app.hostname}/*`] })) {
-    throw new Error("CareerSift needs permission to connect to that HTTPS host.");
+    throw new Error("Job Tool needs permission to connect to that HTTPS host.");
   }
 
   await withAccountStorage(async () => {
@@ -122,7 +122,7 @@ export async function requireCareerSiftSession(): Promise<CareerSiftSession> {
   return withAccountStorage(async () => {
     const session = await readSession();
     if (!session || !sameEndpoints(await readEndpoints(), session)) {
-      throw new Error("Sign in to CareerSift first.");
+      throw new Error("Sign in to Job Tool first.");
     }
     return session;
   });
@@ -132,7 +132,7 @@ export async function requireCareerSiftSession(): Promise<CareerSiftSession> {
 export async function assertCurrentSession(session: CareerSiftSession): Promise<void> {
   const current = await readSession();
   if (current?.sessionId !== session.sessionId || !sameEndpoints(await readEndpoints(), session)) {
-    throw new Error("The CareerSift account changed. Start this action again.");
+    throw new Error("The Job Tool account changed. Start this action again.");
   }
 }
 
@@ -140,7 +140,7 @@ async function fetchForConnection<T>(connection: Endpoints, token: string, path:
   const api = parseEndpoint(connection.apiBaseUrl);
   const url = new URL(`${connection.apiBaseUrl}${path}`);
   if (url.origin !== api.origin || !url.pathname.startsWith(`${api.pathname.replace(/\/$/, "")}/`)) {
-    throw new Error("Invalid CareerSift API path.");
+    throw new Error("Invalid Job Tool API path.");
   }
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -152,8 +152,8 @@ async function fetchForConnection<T>(connection: Endpoints, token: string, path:
   if (!response.ok) {
     throw new Error(
       typeof payload === "object" && payload && "message" in payload
-        ? (typeof payload.message === "string" ? payload.message : `CareerSift request failed (${response.status})`)
-        : `CareerSift request failed (${response.status})`,
+        ? (typeof payload.message === "string" ? payload.message : `Job Tool request failed (${response.status})`)
+        : `Job Tool request failed (${response.status})`,
     );
   }
   return payload as T;
@@ -181,26 +181,26 @@ export async function signInWithCareerSift(): Promise<CareerSiftUser> {
     connectUrl.searchParams.set("redirect_uri", redirectUri);
 
     const result = await chrome.identity.launchWebAuthFlow({ url: connectUrl.href, interactive: true });
-    if (!result) throw new Error("CareerSift sign-in was cancelled.");
+    if (!result) throw new Error("Job Tool sign-in was cancelled.");
 
     const callback = new URL(result);
     const expected = new URL(redirectUri);
     if (callback.origin !== expected.origin || callback.pathname !== expected.pathname || callback.search) {
-      throw new Error("CareerSift returned an unexpected sign-in callback.");
+      throw new Error("Job Tool returned an unexpected sign-in callback.");
     }
     const params = new URLSearchParams(callback.hash.slice(1));
     const token = params.get("access_token");
-    if (!token) throw new Error("CareerSift did not return an access token.");
+    if (!token) throw new Error("Job Tool did not return an access token.");
 
     const { user } = await fetchForConnection<{ user: CareerSiftUser }>(connection, token, "/me");
     if (!user || !Number.isSafeInteger(user.id) || String(user.id) !== params.get("user_id")) {
-      throw new Error("CareerSift could not verify the signed-in account.");
+      throw new Error("Job Tool could not verify the signed-in account.");
     }
 
     await withAccountStorage(async () => {
       const stored = await chrome.storage.session.get(SIGN_IN_KEY);
       if (stored[SIGN_IN_KEY] !== attempt || !sameEndpoints(await readEndpoints(), connection)) {
-        throw new Error("The CareerSift connection changed during sign-in. Try again.");
+        throw new Error("The Job Tool connection changed during sign-in. Try again.");
       }
       await chrome.storage.session.set({ [SESSION_KEY]: { ...connection, token, user, sessionId: attempt } });
     });

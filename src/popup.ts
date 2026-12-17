@@ -56,21 +56,21 @@ async function refreshAuthStatus(): Promise<void> {
 
   if (!config.token) {
     setSignedInUi(false);
-    authStatus.textContent = "Not signed in. Sign in with your CareerSift Laravel account.";
+    authStatus.textContent = "Not signed in. Sign in with your Job Tool Laravel account.";
     return;
   }
 
   if (config.user) {
     setSignedInUi(true);
     profileLink.href = `${config.appBaseUrl}/profile`;
-    authStatus.textContent = `Signed in as ${config.user.email} (CareerSift user #${config.user.id}).`;
+    authStatus.textContent = `Signed in as ${config.user.email} (Job Tool user #${config.user.id}).`;
   }
 }
 
 async function saveEndpoints(): Promise<void> {
   await saveCareerSiftEndpoints(appBaseInput.value, apiBaseInput.value);
   await refreshAuthStatus();
-  message.textContent = "CareerSift endpoints saved.";
+  message.textContent = "Job Tool endpoints saved.";
 }
 
 function hideCompanyNeeded(): void {
@@ -91,7 +91,7 @@ function showCompanyNeeded(draft: CaptureDraft, note?: string): void {
 async function clearCaptureBadge(): Promise<void> {
   try {
     await chrome.action.setBadgeText({ text: "" });
-    await chrome.action.setTitle({ title: "CareerSift Companion" });
+    await chrome.action.setTitle({ title: "Job Tool Companion" });
   } catch {
     // Ignore when action APIs are unavailable.
   }
@@ -128,7 +128,7 @@ async function submitCapturedJob(session: CareerSiftSession, captured: CapturedJ
   hideCompanyNeeded();
 
   if (result.ambiguous) {
-    message.textContent = result.message ?? "Ambiguous match — review in CareerSift.";
+    message.textContent = result.message ?? "Ambiguous match — review in Job Tool.";
     return;
   }
 
@@ -263,7 +263,7 @@ async function prepareResume(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab?.url;
   if (!url || !/^https?:/i.test(url)) {
-    throw new Error("Open a job posting tab first, or open CareerSift tracker.");
+    throw new Error("Open a job posting tab first, or open Job Tool tracker.");
   }
 
   const capture = await careersiftFetch<{
@@ -299,7 +299,7 @@ async function importLocalData(): Promise<void> {
     data = await claimLegacyImport(session);
   }
   if (!data) {
-    message.textContent = "No local import data for this CareerSift account.";
+    message.textContent = "No local import data for this Job Tool account.";
     return;
   }
 
@@ -415,7 +415,7 @@ bind("#open-careersift", "click", async () => {
   try {
     await openCareerSift();
   } catch (error) {
-    message.textContent = error instanceof Error ? error.message : "Could not open CareerSift.";
+    message.textContent = error instanceof Error ? error.message : "Could not open Job Tool.";
   }
 });
 
@@ -428,5 +428,5 @@ bind("#import", "click", async () => {
 });
 
 void refreshAuthStatus().then(resumeCaptureDraft).catch((error) => {
-  message.textContent = error instanceof Error ? error.message : "Could not load the CareerSift connection.";
+  message.textContent = error instanceof Error ? error.message : "Could not load the Job Tool connection.";
 });

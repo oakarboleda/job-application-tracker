@@ -15,7 +15,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
     if (saved && company) {
       await chrome.action.setBadgeText({ text: "Co" });
       await chrome.action.setBadgeBackgroundColor({ color: "#ff973f" });
-      await chrome.action.setTitle({ title: "Company selected. Open CareerSift Companion to continue." });
+      await chrome.action.setTitle({ title: "Company selected. Open Job Tool Companion to continue." });
     }
     respond({ saved });
   }).catch(() => respond({ saved: false }));

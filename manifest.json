@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "CareerSift Companion",
+  "name": "Job Tool Companion",
   "version": "0.2.6",
-  "description": "Capture jobs and autofill applications for CareerSift. Management lives in CareerSift.",
+  "description": "Capture jobs and autofill applications for Job Tool. Management lives in Job Tool.",
   "permissions": ["activeTab", "identity", "scripting", "storage"],
   "host_permissions": [
     "http://127.0.0.1/*",
