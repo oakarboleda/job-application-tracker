@@ -3,7 +3,7 @@
   "version": "0.2.6",
   "private": true,
   "type": "module",
-  "description": "CareerSift Chrome companion: capture jobs and autofill applications from the active tab.",
+  "description": "Job Tool Chrome companion: capture jobs and autofill applications from the active tab.",
   "scripts": {
     "build:scrape": "node scripts/build-scrape.mjs",
     "build": "tsc && npm run build:scrape",
