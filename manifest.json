@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Tool Companion",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Capture jobs and autofill applications for Job Tool. Management lives in Job Tool.",
   "permissions": ["activeTab", "identity", "scripting", "storage"],
   "host_permissions": [
