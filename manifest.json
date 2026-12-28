@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Career Sift Companion",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Capture jobs and autofill applications for Career Sift. Management lives in Career Sift.",
   "permissions": ["activeTab", "identity", "scripting", "storage"],
   "host_permissions": [

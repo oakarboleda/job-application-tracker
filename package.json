@@ -1,6 +1,6 @@
 {
   "name": "job-application-tracker",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "type": "module",
   "description": "Career Sift Chrome companion: capture jobs and autofill applications from the active tab.",
