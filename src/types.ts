@@ -11,7 +11,7 @@ export type ApplicantField =
   | "github"
   | "website";
 
-export type ApplicantProfile = Partial<Record<ApplicantField, string>>;
+export type ApplicantProfile = Partial<Record<ApplicantField, string | null>>;
 
 export type JobField =
   | "company"
@@ -54,3 +54,6 @@ export interface CapturedJob {
   preferredQualifications: string;
   descriptionSource: "json-ld" | "readability" | "none";
 }
+
+export type AutofillEmployment = { id: string; company: string; title: string; location: string };
+export type AutofillPayload = { profile: ApplicantProfile; employment?: AutofillEmployment[] };

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Job Tool Companion</title>
+  <title>Career Sift Companion</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
@@ -12,8 +12,8 @@
 <div class="sys-rail" aria-hidden="true"></div>
 <header class="sys-header">
   <div class="sys-meta">
-    <span class="mark">JT</span>
-    <span>Job Tool</span>
+    <span class="mark">CS</span>
+    <span>Career Sift</span>
   </div>
   <div class="sys-title-row">
     <h1>Companion</h1>
@@ -43,11 +43,27 @@
     <div class="actions">
       <button id="capture" type="button">Capture this job</button>
       <button id="fill" type="button">Fill this application</button>
+      <button id="teach-autofill" type="button">Teach autofill / work history</button>
       <button id="prepare-resume" type="button">Prepare résumé</button>
-      <button id="open-careersift" class="primary" type="button">Open Job Tool</button>
+      <button id="open-careersift" class="primary" type="button">Open Career Sift</button>
       <button id="import" type="button">Import local data</button>
     </div>
     <p id="message" role="status"></p>
+  </div>
+
+  <div id="autofill-learning" class="panel" hidden>
+    <p class="panel-label"><span>Teach autofill</span><span>03</span></p>
+    <p id="autofill-site"></p>
+    <p>Choose a page field and what belongs there. Remembered mappings stay in this browser for your account and this site. Existing answers are preserved; clear a wrong answer on the page before filling again.</p>
+    <label>Page field<select id="autofill-field"></select></label>
+    <label>Use this profile field<select id="autofill-target"></select></label>
+    <div class="actions">
+      <button id="remember-autofill" type="button">Remember mapping</button>
+      <button id="forget-autofill" type="button">Forget mappings for this site</button>
+    </div>
+    <label>Work history for this fill<select id="autofill-employment"><option value="">Contact details only</option></select></label>
+    <p id="autofill-history-note">Map company, job title and location to a selected saved employment entry. Dates and other questions need manual review. Repeated fields that cannot be distinguished are skipped.</p>
+    <button id="close-autofill" type="button">Close</button>
   </div>
 
   <div id="company-needed" class="panel company-needed" hidden>

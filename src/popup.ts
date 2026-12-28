@@ -6,9 +6,10 @@ import {
   type CaptureDraft,
 } from "./capture-draft.js";
 import { startCompanyPicker } from "./company-pick.js";
-import { fillApplication } from "./page.js";
+import { fillApplication, type LearnableField } from "./page.js";
+import { fillTargets, forgetFieldMappings, loadFieldMappings, saveFieldMapping, type FieldMapping, type FillTarget } from "./autofill-memory.js";
 import { scrapeActiveJobPage } from "./scrape-active.js";
-import type { ApplicantProfile, CapturedJob } from "./types.js";
+import type { AutofillPayload, CapturedJob } from "./types.js";
 import {
   careersiftFetch,
   assertCurrentSession,
@@ -43,7 +44,21 @@ const companyNeeded = requireElement<HTMLDivElement>("#company-needed");
 const companyNeededWarn = requireElement<HTMLParagraphElement>("#company-needed-warn");
 const companyOverride = requireElement<HTMLInputElement>("#company-override");
 
+const learningPanel = requireElement<HTMLDivElement>("#autofill-learning");
+const learningField = requireElement<HTMLSelectElement>("#autofill-field");
+const learningTarget = requireElement<HTMLSelectElement>("#autofill-target");
+const employmentSelect = requireElement<HTMLSelectElement>("#autofill-employment");
+let learning: { session: CareerSiftSession; tabId: number; documentId: string; origin: string; fields: LearnableField[]; mappings: FieldMapping[] } | null = null;
+
+function closeLearning(): void {
+  learning = null;
+  learningPanel.hidden = true;
+  learningField.replaceChildren();
+  employmentSelect.replaceChildren(new Option("Contact details only", ""));
+}
+
 function setSignedInUi(signedIn: boolean): void {
+  closeLearning();
   signInButton.hidden = signedIn;
   signOutButton.hidden = !signedIn;
   profileLink.hidden = !signedIn;
@@ -56,21 +71,21 @@ async function refreshAuthStatus(): Promise<void> {
 
   if (!config.token) {
     setSignedInUi(false);
-    authStatus.textContent = "Not signed in. Sign in with your Job Tool Laravel account.";
+    authStatus.textContent = "Not signed in. Sign in with your Career Sift Laravel account.";
     return;
   }
 
   if (config.user) {
     setSignedInUi(true);
     profileLink.href = `${config.appBaseUrl}/profile`;
-    authStatus.textContent = `Signed in as ${config.user.email} (Job Tool user #${config.user.id}).`;
+    authStatus.textContent = `Signed in as ${config.user.email} (Career Sift user #${config.user.id}).`;
   }
 }
 
 async function saveEndpoints(): Promise<void> {
   await saveCareerSiftEndpoints(appBaseInput.value, apiBaseInput.value);
   await refreshAuthStatus();
-  message.textContent = "Job Tool endpoints saved.";
+  message.textContent = "Career Sift endpoints saved.";
 }
 
 function hideCompanyNeeded(): void {
@@ -91,7 +106,7 @@ function showCompanyNeeded(draft: CaptureDraft, note?: string): void {
 async function clearCaptureBadge(): Promise<void> {
   try {
     await chrome.action.setBadgeText({ text: "" });
-    await chrome.action.setTitle({ title: "Job Tool Companion" });
+    await chrome.action.setTitle({ title: "Career Sift Companion" });
   } catch {
     // Ignore when action APIs are unavailable.
   }
@@ -128,7 +143,7 @@ async function submitCapturedJob(session: CareerSiftSession, captured: CapturedJ
   hideCompanyNeeded();
 
   if (result.ambiguous) {
-    message.textContent = result.message ?? "Ambiguous match — review in Job Tool.";
+    message.textContent = result.message ?? "Ambiguous match — review in Career Sift.";
     return;
   }
 
@@ -240,22 +255,102 @@ async function cancelCompanyNeeded(): Promise<void> {
 async function fillActiveApplication(): Promise<void> {
   const session = await requireCareerSiftSession();
   message.textContent = "Fetching profile…";
-  const payload = await careersiftFetch<{ profile: ApplicantProfile }>("/profile/autofill", {}, session);
+  const payload = await careersiftFetch<AutofillPayload>("/profile/autofill", {}, session);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) throw new Error("No active tab.");
+  if (!tab?.id || !tab.url || !/^https?:/.test(tab.url)) throw new Error("Open an application page first.");
 
+  const origin = new URL(tab.url ?? "").origin;
+  const mappings = await loadFieldMappings(session, origin);
+  let employment;
+  const selected = employmentSelect.value;
+  if (selected) {
+    if (!learning || learning.session.sessionId !== session.sessionId || learning.tabId !== tab.id || learning.origin !== origin) {
+      closeLearning();
+      throw new Error("The application or account changed. Choose the work history again.");
+    }
+    employment = payload.employment?.find((item) => item.id === selected);
+    if (!employment) throw new Error("That employment entry is no longer approved. Reopen Teach autofill.");
+  }
   await assertCurrentSession(session);
   const injection = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: selected && learning ? { tabId: tab.id, documentIds: [learning.documentId] } : { tabId: tab.id },
     func: fillApplication,
-    args: [payload.profile],
+    args: [payload.profile, { expectedOrigin: origin, mappings, employment }],
   });
+  await assertCurrentSession(session);
+  // A work-history choice applies to one explicit fill, never a later application.
+  employmentSelect.value = "";
   const result = injection[0]?.result;
 
   message.textContent =
-    typeof result === "number"
-      ? `Filled ${result} fields. Review the application before submitting.`
+    result && typeof result.filled === "number"
+      ? `Filled and checked ${result.filled} fields. ${result.unverified} fills could not be verified. ${result.needsReview} other controls need review. Review the application before submitting.`
       : "Could not fill fields on this page.";
+}
+
+function updateLearningTarget(): void {
+  const field = learning?.fields[Number(learningField.value)];
+  learningTarget.value = learning?.mappings.find((mapping) => mapping.fingerprint === field?.fingerprint)?.target ?? "";
+}
+
+async function teachAutofill(): Promise<void> {
+  closeLearning();
+  const session = await requireCareerSiftSession();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url || !/^https?:/.test(tab.url)) throw new Error("Open an application page first.");
+  const origin = new URL(tab.url).origin;
+  const payload = await careersiftFetch<AutofillPayload>("/profile/autofill", {}, session);
+  const mappings = await loadFieldMappings(session, origin);
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tab.id }, func: fillApplication,
+    args: [{}, { mode: "scan", expectedOrigin: origin }],
+  });
+  await assertCurrentSession(session);
+  const result = results[0];
+  if (!result?.documentId || result.result?.origin !== origin) throw new Error("Could not inspect this application.");
+  const fields = result.result.fields ?? [];
+  learning = { session, tabId: tab.id, documentId: result.documentId, origin, fields, mappings };
+  learningField.replaceChildren();
+  fields.forEach((field, index) => {
+    const option = new Option(`${field.label}${field.unique ? "" : " (ambiguous; skipped)"}`, String(index));
+    option.disabled = !field.unique;
+    learningField.add(option);
+  });
+  learningField.value = String(fields.findIndex((field) => field.unique));
+  learningTarget.replaceChildren(new Option("Choose a profile field…", ""));
+  for (const [key, label] of Object.entries(fillTargets)) learningTarget.add(new Option(label, key));
+  for (const job of payload.employment ?? []) employmentSelect.add(new Option(`${job.company} — ${job.title} — ${job.location}`, job.id));
+  requireElement("#autofill-site").textContent = `Remember mappings for ${origin}`;
+  requireElement("#autofill-history-note").textContent = payload.employment?.length
+    ? "Choose one approved employment entry, map its company, job title or location, then click Fill this application. This choice resets after filling. Dates and other questions need manual review."
+    : payload.employment ? "No approved work history is available. Open your Career Sift profile to review and approve employment entries."
+      : "Work-history autofill is not available from your connected app yet. Contact mappings still work.";
+  learningPanel.hidden = false;
+  updateLearningTarget();
+  message.textContent = fields.some((field) => field.unique)
+    ? "Choose a field and confirm its mapping below. No answers have been changed."
+    : "No distinguishable text fields or native dropdowns were found on this step.";
+}
+
+async function rememberAutofill(): Promise<void> {
+  const state = learning;
+  const field = state?.fields[Number(learningField.value)];
+  const target = learningTarget.value;
+  if (!state || !field?.unique || !Object.hasOwn(fillTargets, target)) throw new Error("Choose a distinguishable page field and a profile field.");
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id !== state.tabId) throw new Error("Return to the application you inspected.");
+  await assertCurrentSession(state.session);
+  const [scan] = await chrome.scripting.executeScript({
+    target: { tabId: state.tabId, documentIds: [state.documentId] }, func: fillApplication,
+    args: [{}, { mode: "scan", expectedOrigin: state.origin }],
+  });
+  if (!scan?.result?.fields?.some((item) => item.fingerprint === field.fingerprint && item.unique)) {
+    throw new Error("The form changed. Reopen Teach autofill and select the field again.");
+  }
+  const mapping = { fingerprint: field.fingerprint, target: target as FillTarget };
+  await saveFieldMapping(state.session, state.origin, mapping);
+  state.mappings = [...state.mappings.filter((item) => item.fingerprint !== field.fingerprint), mapping];
+  message.textContent = `Remembered: ${field.label} → ${fillTargets[mapping.target]}. Click Fill this application to use it.`;
 }
 
 async function prepareResume(): Promise<void> {
@@ -263,7 +358,7 @@ async function prepareResume(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab?.url;
   if (!url || !/^https?:/i.test(url)) {
-    throw new Error("Open a job posting tab first, or open Job Tool tracker.");
+    throw new Error("Open a job posting tab first, or open Career Sift tracker.");
   }
 
   const capture = await careersiftFetch<{
@@ -299,7 +394,7 @@ async function importLocalData(): Promise<void> {
     data = await claimLegacyImport(session);
   }
   if (!data) {
-    message.textContent = "No local import data for this Job Tool account.";
+    message.textContent = "No local import data for this Career Sift account.";
     return;
   }
 
@@ -415,7 +510,7 @@ bind("#open-careersift", "click", async () => {
   try {
     await openCareerSift();
   } catch (error) {
-    message.textContent = error instanceof Error ? error.message : "Could not open Job Tool.";
+    message.textContent = error instanceof Error ? error.message : "Could not open Career Sift.";
   }
 });
 
@@ -428,5 +523,25 @@ bind("#import", "click", async () => {
 });
 
 void refreshAuthStatus().then(resumeCaptureDraft).catch((error) => {
-  message.textContent = error instanceof Error ? error.message : "Could not load the Job Tool connection.";
+  message.textContent = error instanceof Error ? error.message : "Could not load the Career Sift connection.";
+});
+
+bind("#teach-autofill", "click", () => teachAutofill().catch((error: unknown) => {
+  message.textContent = error instanceof Error ? error.message : "Could not inspect the application.";
+}));
+bind("#autofill-field", "change", updateLearningTarget);
+bind("#remember-autofill", "click", () => rememberAutofill().catch((error: unknown) => {
+  message.textContent = error instanceof Error ? error.message : "Could not remember the mapping.";
+}));
+bind("#close-autofill", "click", closeLearning);
+bind("#forget-autofill", "click", async () => {
+  try {
+    if (!learning) return;
+    await forgetFieldMappings(learning.session, learning.origin);
+    learning.mappings = [];
+    updateLearningTarget();
+    message.textContent = "Forgot your remembered mappings for this site.";
+  } catch (error) {
+    message.textContent = error instanceof Error ? error.message : "Could not forget mappings.";
+  }
 });

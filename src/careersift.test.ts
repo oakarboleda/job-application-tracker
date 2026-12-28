@@ -1,3 +1,4 @@
+import { loadFieldMappings, saveFieldMapping, forgetFieldMappings } from "./autofill-memory.js";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
@@ -191,4 +192,46 @@ test("sign-out clears local session state and revokes only the captured bearer t
   assert.equal((await loadCareerSiftConfig()).token, null);
   assert.equal(requests.at(-1)?.token, "Bearer token-1");
   assert.match(requests.at(-1)?.url ?? "", /\/auth\/token$/);
+});
+
+test("learned mappings stay isolated by account and application site across sign-ins", async () => {
+  const origin = "https://acme.myworkdayjobs.com";
+  const mapping = { fingerprint: '["text",["given name"],"",""]', target: "firstName" as const };
+  const first = await signIn(1);
+  await saveFieldMapping(first, origin, mapping);
+  assert.deepEqual(await loadFieldMappings(first, origin), [mapping]);
+  assert.deepEqual(await loadFieldMappings(first, "https://other.myworkdayjobs.com"), []);
+  const second = await signIn(2);
+  assert.deepEqual(await loadFieldMappings(second, origin), []);
+  await assert.rejects(saveFieldMapping(first, origin, mapping), /account changed/);
+  await assert.rejects(forgetFieldMappings(first, origin), /account changed/);
+  const returning = await signIn(1);
+  assert.deepEqual(await loadFieldMappings(returning, origin), [mapping]);
+  await forgetFieldMappings(returning, origin);
+  assert.deepEqual(await loadFieldMappings(returning, origin), []);
+});
+
+test("learned mappings do not cross Career Sift server boundaries", async () => {
+  const first = await signIn(1);
+  const origin = "https://acme.myworkdayjobs.com";
+  await saveFieldMapping(first, origin, { fingerprint: "field", target: "firstName" });
+  await saveCareerSiftEndpoints("https://different.example", "https://different.example/api/v1");
+  const second = await signIn(1);
+  assert.deepEqual(await loadFieldMappings(second, origin), []);
+});
+
+test("saving a correction replaces its prior mapping and stores no extra answer values", async () => {
+  const account = await signIn(1);
+  const origin = "https://acme.myworkdayjobs.com";
+  await saveFieldMapping(account, origin, { fingerprint: "field", target: "firstName" });
+  const correction = { fingerprint: "field", target: "skip" as const, value: "Private answer" };
+  await saveFieldMapping(account, origin, correction);
+  assert.deepEqual(await loadFieldMappings(account, origin), [{ fingerprint: "field", target: "skip" }]);
+  assert.doesNotMatch(JSON.stringify(local.records), /Private answer/);
+});
+
+test("invalid site scopes cannot save or read learned mappings", async () => {
+  const account = await signIn(1);
+  await assert.rejects(saveFieldMapping(account, "https://acme.example/path", { fingerprint: "field", target: "firstName" }), /Invalid application site/);
+  await assert.rejects(loadFieldMappings(account, "file:///private"), /Invalid application site/);
 });
